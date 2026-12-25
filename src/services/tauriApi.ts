@@ -8,6 +8,12 @@ import type {
   LocalOrcaBotInfo,
   MergeNodesInput,
   MergeNodesResult,
+  OpenAiChatRequestInput,
+  OpenAiChatResponse,
+  OrcaAgentCatalogEntry,
+  OrcaBotRuntimeUpdateResult,
+  OrcaChatHistory,
+  OrcaChatSendResult,
   ReparentNodeInput,
   ReparentNodeResult,
   SavedProjectSummary,
@@ -85,6 +91,100 @@ export async function listLocalOrcaBotsApi(
   return invoke<LocalOrcaBotInfo[]>("list_local_orca_bots", {
     customOrcaCli: customOrcaCli?.trim() ? customOrcaCli.trim() : null,
   });
+}
+
+export async function listLocalOrcaAgentsAndModelsApi(
+  customOrcaCli?: string
+): Promise<OrcaAgentCatalogEntry[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<OrcaAgentCatalogEntry[]>("list_local_orca_agents_and_models", {
+    customOrcaCli: customOrcaCli?.trim() ? customOrcaCli.trim() : null,
+  });
+}
+
+export async function updateOrcaBotRuntimeConfigApi(params: {
+  targetBot: string;
+  agent?: string;
+  model?: string;
+  effort?: string;
+  customOrcaCli?: string;
+}): Promise<OrcaBotRuntimeUpdateResult> {
+  return invoke<OrcaBotRuntimeUpdateResult>("update_orca_bot_runtime_config", {
+    targetBot: params.targetBot,
+    agent: params.agent?.trim() ? params.agent.trim() : null,
+    model: params.model?.trim() ? params.model.trim() : null,
+    effort: params.effort?.trim() ? params.effort.trim() : null,
+    customOrcaCli: params.customOrcaCli?.trim() ? params.customOrcaCli.trim() : null,
+  });
+}
+
+export async function readOrcaChatHistoryApi(params: {
+  rootPath: string;
+  targetBot: string;
+  customOrcaCli?: string;
+  sessionStrategy: SyncSessionStrategy;
+  projectDirOverride?: string;
+  limit?: number;
+}): Promise<OrcaChatHistory> {
+  return invoke<OrcaChatHistory>("read_orca_chat_history", {
+    rootPath: params.rootPath,
+    targetBot: params.targetBot,
+    customOrcaCli: params.customOrcaCli?.trim() ? params.customOrcaCli.trim() : null,
+    sessionStrategy: params.sessionStrategy,
+    projectDirOverride: params.projectDirOverride?.trim()
+      ? params.projectDirOverride.trim()
+      : null,
+    limit: params.limit ?? 30,
+  });
+}
+
+export async function sendOrcaChatMessageApi(params: {
+  rootPath: string;
+  message: string;
+  attachPendingChanges: boolean;
+  targetBot: string;
+  customOrcaCli?: string;
+  sessionStrategy: SyncSessionStrategy;
+  projectDirOverride?: string;
+  agentOverride?: string;
+  modelOverride?: string;
+  effortOverride?: string;
+  startNewSession?: boolean;
+}): Promise<OrcaChatSendResult> {
+  return invoke<OrcaChatSendResult>("send_orca_chat_message", {
+    rootPath: params.rootPath,
+    message: params.message,
+    attachPendingChanges: params.attachPendingChanges,
+    targetBot: params.targetBot,
+    customOrcaCli: params.customOrcaCli?.trim() ? params.customOrcaCli.trim() : null,
+    sessionStrategy: params.sessionStrategy,
+    projectDirOverride: params.projectDirOverride?.trim()
+      ? params.projectDirOverride.trim()
+      : null,
+    agentOverride: params.agentOverride?.trim() ? params.agentOverride.trim() : null,
+    modelOverride: params.modelOverride?.trim() ? params.modelOverride.trim() : null,
+    effortOverride: params.effortOverride?.trim() ? params.effortOverride.trim() : null,
+    startNewSession: Boolean(params.startNewSession),
+  });
+}
+
+export async function hasOpenAiApiKeyApi(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("has_openai_api_key");
+}
+
+export async function saveOpenAiApiKeyApi(apiKey: string): Promise<void> {
+  await invoke("save_openai_api_key", { apiKey });
+}
+
+export async function clearOpenAiApiKeyApi(): Promise<void> {
+  await invoke("clear_openai_api_key");
+}
+
+export async function sendOpenAiChatMessageApi(
+  input: OpenAiChatRequestInput
+): Promise<OpenAiChatResponse> {
+  return invoke<OpenAiChatResponse>("send_openai_chat_message", { input });
 }
 
 export async function pickWorkspaceDirectory(): Promise<string | null> {

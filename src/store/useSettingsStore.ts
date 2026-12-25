@@ -44,6 +44,9 @@ export interface SyncSettings {
   orcaCliPath: string;
   sessionStrategy: SyncSessionStrategy;
   projectDirOverride: string;
+  preferredAgent: string;
+  preferredModel: string;
+  preferredEffort: string;
 }
 
 export interface UpdateSettings {
@@ -56,6 +59,7 @@ export interface ApiSettingsPlaceholder {
   provider: "openai-compatible" | "anthropic" | "local-ollama";
   baseUrl: string;
   model: string;
+  reasoningEffort: "" | "low" | "medium" | "high";
   hasLocalKeyPlaceholder: boolean;
 }
 
@@ -99,6 +103,9 @@ export const DEFAULT_APP_SETTINGS: AppSettingsData = {
     orcaCliPath: "",
     sessionStrategy: "project_dedicated",
     projectDirOverride: "",
+    preferredAgent: "",
+    preferredModel: "",
+    preferredEffort: "",
   },
   updates: {
     autoCheckOnStartup: true,
@@ -109,6 +116,7 @@ export const DEFAULT_APP_SETTINGS: AppSettingsData = {
     provider: "openai-compatible",
     baseUrl: "",
     model: "",
+    reasoningEffort: "",
     hasLocalKeyPlaceholder: false,
   },
   plugins: {

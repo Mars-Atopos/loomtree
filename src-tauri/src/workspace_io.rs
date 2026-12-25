@@ -2397,6 +2397,12 @@ pub struct SyncCursor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_session_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_session_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_session_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_session_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_session_title: Option<String>,
@@ -3229,27 +3235,42 @@ fn extract_latest_chat_for_worktree(json_text: &str, worktree_id: &str) -> Optio
 fn launch_and_name_dedicated_chat(
     cli_path: &Path,
     agent_id: &str,
+    model_id: Option<&str>,
+    effort: Option<&str>,
     worktree_selector: &str,
     worktree_id: &str,
     title: &str,
     first_message: &str,
 ) -> Result<(String, String), IoError> {
-    let out = run_orca_cli(
-        cli_path,
-        &[
-            "agent",
-            "launch",
-            "--agent",
-            agent_id,
-            "--worktree",
-            worktree_selector,
-            "--surface",
-            "chat",
-            "--prompt",
-            first_message,
-            "--json",
-        ],
-    )?;
+    let mut owned_args: Vec<String> = vec![
+        "agent".to_string(),
+        "launch".to_string(),
+        "--agent".to_string(),
+        agent_id.to_string(),
+        "--worktree".to_string(),
+        worktree_selector.to_string(),
+        "--surface".to_string(),
+        "chat".to_string(),
+    ];
+
+    let trimmed_model = model_id.map(str::trim).filter(|s| !s.is_empty());
+    let trimmed_effort = effort.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(m) = trimmed_model {
+        owned_args.push("--model".to_string());
+        owned_args.push(m.to_string());
+        // Orca CLI 硬约束：--effort 必须与 --model 同时传递
+        if let Some(ef) = trimmed_effort {
+            owned_args.push("--effort".to_string());
+            owned_args.push(ef.to_string());
+        }
+    }
+
+    owned_args.push("--prompt".to_string());
+    owned_args.push(first_message.to_string());
+    owned_args.push("--json".to_string());
+
+    let arg_refs: Vec<&str> = owned_args.iter().map(String::as_str).collect();
+    let out = run_orca_cli(cli_path, &arg_refs)?;
     let stdout_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let stderr_str = String::from_utf8_lossy(&out.stderr).trim().to_string();
 
@@ -3346,6 +3367,938 @@ pub fn reset_sync_session_binding(
     get_workspace_sync_status(root_path_str)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaEffortOption {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaModelInfo {
+    pub id: String,
+    pub label: String,
+    pub is_default: bool,
+    pub efforts: Vec<OrcaEffortOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaAgentCatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+    pub models: Vec<OrcaModelInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotRuntimeUpdateResult {
+    pub bot_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub message: String,
+}
+
+fn parse_effort_array(val: Option<&serde_json::Value>) -> Vec<OrcaEffortOption> {
+    let Some(arr) = val.and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in arr {
+        let Some(value) = item
+            .get("value")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let label = item
+            .get("label")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(value);
+        out.push(OrcaEffortOption {
+            value: value.to_string(),
+            label: label.to_string(),
+        });
+    }
+    out
+}
+
+fn parse_models_array(val: Option<&serde_json::Value>) -> Vec<OrcaModelInfo> {
+    let Some(arr) = val.and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut models = Vec::new();
+    for item in arr {
+        let Some(id) = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let label = item
+            .get("label")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id);
+        let is_default = item
+            .get("isDefault")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        // 优先取 efforts；若为空则回退读取 chatEfforts（兼容仅提供 chatEfforts 的 Agent）
+        let mut efforts = parse_effort_array(item.get("efforts"));
+        if efforts.is_empty() {
+            efforts = parse_effort_array(item.get("chatEfforts"));
+        }
+        let default_effort = item
+            .get("defaultEffort")
+            .or_else(|| item.get("declaredDefaultEffort"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        models.push(OrcaModelInfo {
+            id: id.to_string(),
+            label: label.to_string(),
+            is_default,
+            efforts,
+            default_effort,
+        });
+    }
+    models
+}
+
+/// 合并解析 `orca agent installed --json` 与 `orca agent models --json` 输出
+pub fn extract_orca_agent_catalog(
+    installed_json: &str,
+    models_json: &str,
+) -> Vec<OrcaAgentCatalogEntry> {
+    let mut models_by_agent: HashMap<String, Vec<OrcaModelInfo>> = HashMap::new();
+    if let Ok(parsed_models) = serde_json::from_str::<serde_json::Value>(models_json) {
+        if let Some(arr) = parsed_models.get("result").and_then(|v| v.as_array()) {
+            for entry in arr {
+                let Some(agent_id) = entry
+                    .get("agent")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                models_by_agent.insert(
+                    agent_id.to_string(),
+                    parse_models_array(entry.get("models")),
+                );
+            }
+        }
+    }
+
+    let mut catalog = Vec::new();
+    if let Ok(parsed_installed) = serde_json::from_str::<serde_json::Value>(installed_json) {
+        if let Some(agents) = parsed_installed
+            .get("result")
+            .and_then(|r| r.get("agents"))
+            .and_then(|v| v.as_array())
+        {
+            for agent in agents {
+                let Some(id) = agent
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let name = agent
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(id);
+                let is_default = agent
+                    .get("default")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let models = models_by_agent.remove(id).unwrap_or_default();
+                catalog.push(OrcaAgentCatalogEntry {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    is_default,
+                    models,
+                });
+            }
+        }
+    }
+
+    catalog
+}
+
+/// 只读探测本机已安装 Agent、可用模型与推理强度档位（失败时安全返回空列表）
+pub fn list_local_orca_agents_and_models(
+    custom_orca_cli: Option<&str>,
+) -> Vec<OrcaAgentCatalogEntry> {
+    let Some(cli_path) = resolve_orca_cli_path(custom_orca_cli) else {
+        return Vec::new();
+    };
+    let installed_stdout = match run_orca_cli(&cli_path, &["agent", "installed", "--json"]) {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).to_string(),
+        _ => return Vec::new(),
+    };
+    let models_stdout = match run_orca_cli(&cli_path, &["agent", "models", "--json"]) {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).to_string(),
+        _ => String::new(),
+    };
+    extract_orca_agent_catalog(&installed_stdout, &models_stdout)
+}
+
+fn resolve_default_model_id_for_agent(cli_path: &Path, agent_id: &str) -> Option<String> {
+    let out = run_orca_cli(cli_path, &["agent", "models", "--agent", agent_id, "--json"]).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&String::from_utf8_lossy(&out.stdout)).ok()?;
+    let models = parse_models_array(parsed.get("result").and_then(|r| r.get("models")));
+    models
+        .iter()
+        .find(|m| m.is_default)
+        .or_else(|| models.first())
+        .map(|m| m.id.clone())
+}
+
+/// 修改已有 Orca Bot 的默认 Agent、模型或推理强度（调用 `orca bot set`）
+pub fn update_orca_bot_runtime_config(
+    target_bot_raw: &str,
+    agent: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+    custom_orca_cli: Option<&str>,
+) -> Result<OrcaBotRuntimeUpdateResult, IoError> {
+    let target_bot = normalize_bot_address(target_bot_raw)?;
+    let short_name = target_bot
+        .strip_prefix("bot:")
+        .unwrap_or(&target_bot)
+        .trim()
+        .to_string();
+    if short_name.is_empty() {
+        return Err(IoError::InvalidInput("目标 Bot 名称不能为空".to_string()));
+    }
+
+    let agent_clean = agent.map(str::trim).filter(|s| !s.is_empty());
+    let model_clean = model.map(str::trim).filter(|s| !s.is_empty());
+    let effort_clean = effort.map(str::trim).filter(|s| !s.is_empty());
+    if agent_clean.is_none() && model_clean.is_none() && effort_clean.is_none() {
+        return Err(IoError::InvalidInput(
+            "请至少选择一项要应用的 Agent、模型或推理强度".to_string(),
+        ));
+    }
+
+    let cli_path = resolve_orca_cli_path(custom_orca_cli)
+        .ok_or_else(|| IoError::Sync("未找到可用的 orca CLI 可执行文件".to_string()))?;
+
+    let mut args: Vec<&str> = vec!["bot", "set", "--bot", &short_name];
+    if let Some(a) = agent_clean {
+        args.push("--agent");
+        args.push(a);
+    }
+    if let Some(m) = model_clean {
+        args.push("--model");
+        args.push(m);
+    }
+    if let Some(e) = effort_clean {
+        args.push("--effort");
+        args.push(e);
+    }
+    args.push("--json");
+
+    let out = run_orca_cli(&cli_path, &args)?;
+    let stdout_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr_str = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !out.status.success() {
+        let detail = if !stderr_str.is_empty() {
+            stderr_str
+        } else {
+            stdout_str
+        };
+        return Err(IoError::Sync(format!(
+            "更新 Bot「{short_name}」配置失败（exit={}）: {detail}",
+            out.status
+        )));
+    }
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&stdout_str) {
+        if parsed.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+            let msg = parsed
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|m| m.as_str())
+                .unwrap_or(&stdout_str);
+            return Err(IoError::Sync(format!("更新 Bot 配置失败: {msg}")));
+        }
+    }
+
+    Ok(OrcaBotRuntimeUpdateResult {
+        bot_name: short_name.clone(),
+        agent: agent_clean.map(str::to_string),
+        model: model_clean.map(str::to_string),
+        effort: effort_clean.map(str::to_string),
+        message: format!("已更新 Bot「{short_name}」默认运行配置（后续及支持同步的下一轮生效）"),
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaChatEntry {
+    pub role: String,
+    pub text: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaChatHistory {
+    pub bound: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub state: String,
+    pub entries: Vec<OrcaChatEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaChatSendResult {
+    pub session_id: String,
+    pub session_title: String,
+    pub reused_session: bool,
+    pub attached_change_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    pub status: WorkspaceSyncStatus,
+}
+
+/// 从 `orca agent read <sid> --limit <n> --json` 输出中提取聊天历史与状态
+pub fn extract_orca_chat_history(json_text: &str) -> (Option<String>, String, Vec<OrcaChatEntry>) {
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(json_text) else {
+        return (None, "unknown".to_string(), Vec::new());
+    };
+    let Some(result) = parsed.get("result") else {
+        return (None, "unknown".to_string(), Vec::new());
+    };
+    let agent = result
+        .get("agent")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    let state = result
+        .get("state")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unknown")
+        .to_string();
+
+    let mut entries = Vec::new();
+    if let Some(arr) = result.get("entries").and_then(|v| v.as_array()) {
+        for item in arr {
+            let role = item
+                .get("role")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
+            let text = item
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
+            if text.is_empty() || (role != "user" && role != "assistant") {
+                continue;
+            }
+            let kind = item
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("message")
+                .to_string();
+            entries.push(OrcaChatEntry { role, text, kind });
+        }
+    }
+    (agent, state, entries)
+}
+
+fn extract_request_id(json_text: &str) -> Option<String> {
+    let parsed: serde_json::Value = serde_json::from_str(json_text).ok()?;
+    let result = parsed.get("result")?;
+    for key in ["requestId", "id"] {
+        if let Some(val) = result
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(val.to_string());
+        }
+    }
+    None
+}
+
+fn resolve_existing_orca_session_readonly(
+    root_path: &Path,
+    cli_path: &Path,
+    strategy: &str,
+    dedicated_title: &str,
+    target_bot_raw: &str,
+    project_dir_override: Option<&str>,
+) -> Option<(String, String)> {
+    let cursor = read_sync_cursor(root_path);
+    if strategy == "project_dedicated" {
+        let override_dir = project_dir_override.map(str::trim).filter(|s| !s.is_empty());
+        let target_dir = override_dir.unwrap_or_else(|| root_path.to_str().unwrap_or(""));
+        let dir_key = normalize_dir_key(target_dir);
+        let bound_match = cursor
+            .project_session_dir
+            .as_deref()
+            .map(|d| normalize_dir_key(d) == dir_key)
+            .unwrap_or(false);
+        if bound_match {
+            if let Some(sid) = cursor.project_session_id {
+                let title = cursor
+                    .project_session_title
+                    .unwrap_or_else(|| dedicated_title.to_string());
+                return Some((sid, title));
+            }
+        }
+        // 只读检查同 worktree 是否已有专属同步会话
+        let path_selector = format!("path:{target_dir}");
+        if let Ok(wt_out) = run_orca_cli(
+            cli_path,
+            &["worktree", "show", "--worktree", &path_selector, "--json"],
+        ) {
+            if wt_out.status.success() {
+                if let Some((wt_id, _)) =
+                    extract_worktree_info(&String::from_utf8_lossy(&wt_out.stdout))
+                {
+                    if let Ok(list_out) = run_orca_cli(cli_path, &["agent", "list", "--json"]) {
+                        if list_out.status.success() {
+                            return extract_existing_sync_chat_for_worktree(
+                                &String::from_utf8_lossy(&list_out.stdout),
+                                &wt_id,
+                                dedicated_title,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        None
+    } else if strategy == "bot_dedicated" {
+        let target_bot = normalize_bot_address(target_bot_raw).ok()?;
+        let short_name = target_bot.strip_prefix("bot:").unwrap_or(&target_bot).trim();
+        if cursor.bot_session_target.as_deref() == Some(&target_bot) {
+            if let Some(sid) = cursor.bot_session_id {
+                let title = cursor
+                    .bot_session_title
+                    .unwrap_or_else(|| dedicated_title.to_string());
+                return Some((sid, title));
+            }
+        }
+        if let Ok(chats_out) =
+            run_orca_cli(cli_path, &["bot", "chats", "--bot", short_name, "--json"])
+        {
+            if chats_out.status.success() {
+                return extract_existing_bot_dedicated_chat(
+                    &String::from_utf8_lossy(&chats_out.stdout),
+                    dedicated_title,
+                );
+            }
+        }
+        None
+    } else {
+        let target_bot = normalize_bot_address(target_bot_raw).ok()?;
+        let short_name = target_bot.strip_prefix("bot:").unwrap_or(&target_bot).trim();
+        let sid = resolve_bot_session_id(cli_path, &target_bot).ok()?;
+        Some((sid, format!("{short_name} · Home")))
+    }
+}
+
+/// 只读拉取当前项目或 Bot 绑定 Orca 会话的最近对话历史（绝不自动新建会话）
+pub fn read_orca_chat_history(
+    root_path_str: &str,
+    target_bot_raw: &str,
+    custom_orca_cli: Option<&str>,
+    session_strategy_raw: Option<&str>,
+    project_dir_override: Option<&str>,
+    limit: usize,
+) -> Result<OrcaChatHistory, IoError> {
+    let root_path = PathBuf::from(root_path_str);
+    if !root_path.is_dir() {
+        return Err(IoError::InvalidWorkspace(root_path_str.to_string()));
+    }
+    let strategy = match session_strategy_raw.map(str::trim).unwrap_or("project_dedicated") {
+        "bot_dedicated" => "bot_dedicated",
+        "bot_home" => "bot_home",
+        _ => "project_dedicated",
+    };
+
+    let cli_path = resolve_orca_cli_path(custom_orca_cli)
+        .ok_or_else(|| IoError::Sync("未找到可用的 orca CLI 可执行文件".to_string()))?;
+
+    let snap = load_workspace(root_path_str)?;
+    let dedicated_title = build_dedicated_session_title(&snap.config.name);
+
+    let Some((session_id, session_title)) = resolve_existing_orca_session_readonly(
+        &root_path,
+        &cli_path,
+        strategy,
+        &dedicated_title,
+        target_bot_raw,
+        project_dir_override,
+    ) else {
+        return Ok(OrcaChatHistory {
+            bound: false,
+            session_id: None,
+            session_title: None,
+            agent: None,
+            model: None,
+            effort: None,
+            state: "unbound".to_string(),
+            entries: Vec::new(),
+        });
+    };
+
+    let clamped = limit.clamp(4, 100);
+    let limit_str = clamped.to_string();
+    let out = run_orca_cli(
+        &cli_path,
+        &["agent", "read", &session_id, "--limit", &limit_str, "--json"],
+    )?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(IoError::Sync(format!(
+            "读取 Orca 会话失败：{}",
+            if stderr.is_empty() {
+                "会话可能已关闭或暂不可用".to_string()
+            } else {
+                stderr
+            }
+        )));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let (agent, state, entries) = extract_orca_chat_history(&stdout);
+    let cursor = read_sync_cursor(&root_path);
+    let (saved_model, saved_effort) = if strategy == "project_dedicated"
+        && cursor.project_session_id.as_deref() == Some(session_id.as_str())
+    {
+        (cursor.project_session_model, cursor.project_session_effort)
+    } else {
+        (None, None)
+    };
+
+    Ok(OrcaChatHistory {
+        bound: true,
+        session_id: Some(session_id),
+        session_title: Some(session_title),
+        agent,
+        model: saved_model,
+        effort: saved_effort,
+        state,
+        entries,
+    })
+}
+
+/// 在项目对话面板中直接向 Orca 会话发送指令（可选附带未同步变更或按新配置新开会话）
+#[allow(clippy::too_many_arguments)]
+pub fn send_orca_chat_message(
+    root_path_str: &str,
+    user_message: &str,
+    attach_pending_changes: bool,
+    target_bot_raw: &str,
+    custom_orca_cli: Option<&str>,
+    session_strategy_raw: Option<&str>,
+    project_dir_override: Option<&str>,
+    agent_override: Option<&str>,
+    model_override: Option<&str>,
+    effort_override: Option<&str>,
+    start_new_session: bool,
+) -> Result<OrcaChatSendResult, IoError> {
+    let trimmed_msg = user_message.trim();
+    if trimmed_msg.is_empty() {
+        return Err(IoError::InvalidInput("发送内容不能为空".to_string()));
+    }
+    let root_path = PathBuf::from(root_path_str);
+    if !root_path.is_dir() {
+        return Err(IoError::InvalidWorkspace(root_path_str.to_string()));
+    }
+
+    let strategy = match session_strategy_raw.map(str::trim).unwrap_or("project_dedicated") {
+        "bot_dedicated" => "bot_dedicated",
+        "bot_home" => "bot_home",
+        _ => "project_dedicated",
+    };
+
+    let snap = load_workspace(root_path_str)?;
+    let dedicated_title = build_dedicated_session_title(&snap.config.name);
+    let cli_path = resolve_orca_cli_path(custom_orca_cli)
+        .ok_or_else(|| IoError::Sync("未找到可用的 orca CLI 可执行文件".to_string()))?;
+
+    let mut cursor = read_sync_cursor(&root_path);
+    let entries = read_change_log(&root_path);
+    let pending: Vec<&ChangeLogEntry> = entries
+        .iter()
+        .filter(|e| e.seq > cursor.last_synced_seq)
+        .collect();
+    let max_seq = entries
+        .last()
+        .map(|e| e.seq)
+        .unwrap_or(cursor.last_synced_seq);
+
+    let mut attached_change_count = 0usize;
+    let mut full_message = format!(
+        "[LoomTree 对话 · 项目「{}」 · 工作区：`{}`]\n{}\n\n（如需修改节点、阶段、路线图或待办，请直接编辑该工作区下的文件，LoomTree 会自动实时刷新画布。）",
+        snap.config.name,
+        root_path.to_string_lossy(),
+        trimmed_msg
+    );
+
+    if start_new_session && strategy == "project_dedicated" {
+        if let Ok(brief_path) = write_agent_brief(&root_path, &entries) {
+            full_message.push_str(&format!(
+                "\n\n（本轮按新 Agent/模型/推理强度开启了新会话，项目最新摘要：`{}`，请先结合摘要快速衔接上下文。）",
+                brief_path.display()
+            ));
+        }
+    }
+
+    if attach_pending_changes && !pending.is_empty() {
+        attached_change_count = pending.len();
+        let brief_path = write_agent_brief(&root_path, &entries)?;
+        let mut diff_section = String::new();
+        for e in pending.iter().take(20) {
+            diff_section.push_str(&format!(
+                "- #{} `{}` `{}`：{}\n",
+                e.seq, e.action, e.target, e.summary
+            ));
+        }
+        full_message.push_str(&format!(
+            "\n\n---\n顺带附带 {attached_change_count} 条我刚在本地画布做的未同步变更：\n{diff_section}（最新项目摘要：`{}`）",
+            brief_path.display()
+        ));
+    }
+    if full_message.chars().count() > 12000 {
+        full_message = format!(
+            "{}\n\n（内容较长已截断）",
+            truncate_chars(&full_message, 11800)
+        );
+    }
+
+    let (session_id, session_title, reused_session, cli_output, effective_target) =
+        deliver_message_to_orca_target(
+            root_path_str,
+            &cli_path,
+            strategy,
+            target_bot_raw,
+            project_dir_override,
+            &dedicated_title,
+            &full_message,
+            &mut cursor,
+            agent_override,
+            model_override,
+            effort_override,
+            start_new_session,
+        )?;
+
+    if attached_change_count > 0 {
+        cursor.last_synced_seq = max_seq;
+        cursor.last_synced_at = Some(Utc::now().to_rfc3339());
+        cursor.last_target_bot = Some(effective_target);
+    }
+    write_sync_cursor(&root_path, &cursor)?;
+
+    let request_id = extract_request_id(&cli_output);
+    let status = get_workspace_sync_status(root_path_str)?;
+    Ok(OrcaChatSendResult {
+        session_id,
+        session_title,
+        reused_session,
+        attached_change_count,
+        request_id,
+        status,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deliver_message_to_orca_target(
+    root_path_str: &str,
+    cli_path: &Path,
+    strategy: &str,
+    target_bot_raw: &str,
+    project_dir_override: Option<&str>,
+    dedicated_title: &str,
+    full_message: &str,
+    cursor: &mut SyncCursor,
+    agent_override: Option<&str>,
+    model_override: Option<&str>,
+    effort_override: Option<&str>,
+    start_new_session: bool,
+) -> Result<(String, String, bool, String, String), IoError> {
+    let session_id: String;
+    let session_title: String;
+    let reused_session: bool;
+    let cli_output: String;
+    let effective_target: String;
+
+    if strategy == "project_dedicated" {
+        let override_dir = project_dir_override.map(str::trim).filter(|s| !s.is_empty());
+        let target_dir = if let Some(custom) = override_dir {
+            if !Path::new(custom).is_dir() {
+                return Err(IoError::Sync(format!("指定的目标项目目录不存在: {custom}")));
+            }
+            custom
+        } else {
+            root_path_str
+        };
+        let dir_key = normalize_dir_key(target_dir);
+        let dir_label = Path::new(target_dir)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(target_dir);
+        effective_target = format!("project:{dir_label}");
+
+        let bound_match = cursor
+            .project_session_dir
+            .as_deref()
+            .map(|d| normalize_dir_key(d) == dir_key)
+            .unwrap_or(false);
+        let mut reused_result: Option<(String, String, String)> = None;
+        if !start_new_session && bound_match {
+            if let Some(bound_sid) = cursor.project_session_id.clone() {
+                if let Ok(out) = send_to_existing_session(cli_path, &bound_sid, full_message) {
+                    let title = cursor
+                        .project_session_title
+                        .clone()
+                        .unwrap_or_else(|| dedicated_title.to_string());
+                    reused_result = Some((bound_sid, title, out));
+                }
+            }
+        }
+
+        if let Some((sid, title, out)) = reused_result {
+            session_id = sid;
+            session_title = title;
+            cli_output = out;
+            reused_session = true;
+        } else {
+            let (worktree_id, worktree_selector) = ensure_project_worktree(cli_path, target_dir)?;
+            let mut found_existing: Option<(String, String, String)> = None;
+            if !start_new_session {
+                if let Ok(list_out) = run_orca_cli(cli_path, &["agent", "list", "--json"]) {
+                    if list_out.status.success() {
+                        let list_stdout = String::from_utf8_lossy(&list_out.stdout);
+                        if let Some((existing_sid, existing_title)) =
+                            extract_existing_sync_chat_for_worktree(
+                                &list_stdout,
+                                &worktree_id,
+                                dedicated_title,
+                            )
+                        {
+                            if let Ok(out) =
+                                send_to_existing_session(cli_path, &existing_sid, full_message)
+                            {
+                                found_existing = Some((existing_sid, existing_title, out));
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some((sid, title, out)) = found_existing {
+                session_id = sid;
+                session_title = title;
+                cli_output = out;
+                reused_session = true;
+            } else {
+                let agent_id = agent_override
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| resolve_default_agent_id(cli_path));
+                let mut model_resolved = model_override
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let effort_resolved = effort_override
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                if model_resolved.is_none() && effort_resolved.is_some() {
+                    model_resolved = resolve_default_model_id_for_agent(cli_path, &agent_id);
+                }
+                let final_effort = if model_resolved.is_some() {
+                    effort_resolved
+                } else {
+                    None
+                };
+                let (new_sid, out) = launch_and_name_dedicated_chat(
+                    cli_path,
+                    &agent_id,
+                    model_resolved.as_deref(),
+                    final_effort.as_deref(),
+                    &worktree_selector,
+                    &worktree_id,
+                    dedicated_title,
+                    full_message,
+                )?;
+                session_id = new_sid;
+                session_title = dedicated_title.to_string();
+                cli_output = out;
+                reused_session = false;
+                cursor.project_session_agent = Some(agent_id);
+                cursor.project_session_model = model_resolved;
+                cursor.project_session_effort = final_effort;
+            }
+
+            cursor.project_session_id = Some(session_id.clone());
+            cursor.project_session_title = Some(session_title.clone());
+            cursor.project_session_dir = Some(target_dir.to_string());
+        }
+    } else if strategy == "bot_dedicated" {
+        let target_bot = normalize_bot_address(target_bot_raw)?;
+        let short_name = target_bot.strip_prefix("bot:").unwrap_or(&target_bot).trim();
+        effective_target = target_bot.clone();
+
+        let mut reused_result: Option<(String, String, String)> = None;
+        if cursor.bot_session_target.as_deref() == Some(&target_bot) {
+            if let Some(bound_sid) = cursor.bot_session_id.clone() {
+                if let Ok(out) = send_to_existing_session(cli_path, &bound_sid, full_message) {
+                    let title = cursor
+                        .bot_session_title
+                        .clone()
+                        .unwrap_or_else(|| dedicated_title.to_string());
+                    reused_result = Some((bound_sid, title, out));
+                }
+            }
+        }
+
+        if let Some((sid, title, out)) = reused_result {
+            session_id = sid;
+            session_title = title;
+            cli_output = out;
+            reused_session = true;
+        } else {
+            let mut found_existing: Option<(String, String, String)> = None;
+            if let Ok(chats_out) =
+                run_orca_cli(cli_path, &["bot", "chats", "--bot", short_name, "--json"])
+            {
+                if chats_out.status.success() {
+                    let chats_stdout = String::from_utf8_lossy(&chats_out.stdout);
+                    if let Some((existing_sid, existing_title)) =
+                        extract_existing_bot_dedicated_chat(&chats_stdout, dedicated_title)
+                    {
+                        if let Ok(out) =
+                            send_to_existing_session(cli_path, &existing_sid, full_message)
+                        {
+                            found_existing = Some((existing_sid, existing_title, out));
+                        } else {
+                            let raw_id = existing_sid
+                                .strip_prefix("orca_session_id:")
+                                .unwrap_or(&existing_sid);
+                            let _ = run_orca_cli(
+                                cli_path,
+                                &["bot", "chats", "open", raw_id, "--bot", short_name, "--json"],
+                            );
+                            if let Ok(out) =
+                                send_to_existing_session(cli_path, &existing_sid, full_message)
+                            {
+                                found_existing = Some((existing_sid, existing_title, out));
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some((sid, title, out)) = found_existing {
+                session_id = sid;
+                session_title = title;
+                cli_output = out;
+                reused_session = true;
+            } else {
+                let list_out = run_orca_cli(cli_path, &["agent", "list", "--json"])?;
+                let list_stdout = String::from_utf8_lossy(&list_out.stdout);
+                let bot_wt_id = extract_bot_worktree_id(&list_stdout, short_name).ok_or_else(
+                    || {
+                        IoError::Sync(format!(
+                            "未找到 Bot「{short_name}」的工作区句柄，请先在 Orca 打开该 Bot，或在设置中切回「项目独立会话」"
+                        ))
+                    },
+                )?;
+                let bot_agent = run_orca_cli(cli_path, &["bot", "list", "--json"])
+                    .ok()
+                    .and_then(|o| {
+                        extract_bot_agent_id(&String::from_utf8_lossy(&o.stdout), short_name)
+                    })
+                    .unwrap_or_else(|| resolve_default_agent_id(cli_path));
+
+                let (new_sid, out) = launch_and_name_dedicated_chat(
+                    cli_path,
+                    &bot_agent,
+                    None,
+                    None,
+                    &bot_wt_id,
+                    &bot_wt_id,
+                    dedicated_title,
+                    full_message,
+                )
+                .map_err(|e| {
+                    IoError::Sync(format!(
+                        "{e}。若 Orca 限制外部直接为 Bot 新建标签，请在设置中切换为「项目独立会话」"
+                    ))
+                })?;
+                session_id = new_sid;
+                session_title = dedicated_title.to_string();
+                cli_output = out;
+                reused_session = false;
+            }
+
+            cursor.bot_session_id = Some(session_id.clone());
+            cursor.bot_session_title = Some(session_title.clone());
+            cursor.bot_session_target = Some(target_bot);
+        }
+    } else {
+        let target_bot = normalize_bot_address(target_bot_raw)?;
+        let short_name = target_bot.strip_prefix("bot:").unwrap_or(&target_bot).trim();
+        session_id = resolve_bot_session_id(cli_path, &target_bot)?;
+        cli_output = send_to_existing_session(cli_path, &session_id, full_message)?;
+        session_title = format!("{short_name} · Home");
+        reused_session = true;
+        effective_target = target_bot;
+    }
+
+    Ok((session_id, session_title, reused_session, cli_output, effective_target))
+}
+
 /// 主动调用本机 orca CLI 推送同步消息：优先复用当前工作区已绑定的专属会话，无会话时才新建并绑定
 pub fn push_sync_to_orca_bot(
     root_path_str: &str,
@@ -3387,215 +4340,21 @@ pub fn push_sync_to_orca_bot(
     }
 
     let mut cursor = read_sync_cursor(&root_path);
-    let session_id: String;
-    let session_title: String;
-    let reused_session: bool;
-    let cli_output: String;
-    let effective_target: String;
-
-    if strategy == "project_dedicated" {
-        let override_dir = project_dir_override.map(str::trim).filter(|s| !s.is_empty());
-        let target_dir = if let Some(custom) = override_dir {
-            if !Path::new(custom).is_dir() {
-                return Err(IoError::Sync(format!("指定的目标项目目录不存在: {custom}")));
-            }
-            custom
-        } else {
-            root_path_str
-        };
-        let dir_key = normalize_dir_key(target_dir);
-        let dir_label = Path::new(target_dir)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(target_dir);
-        effective_target = format!("project:{dir_label}");
-
-        // 1) 优先复用 sync_cursor.json 已绑定的项目会话
-        let bound_match = cursor
-            .project_session_dir
-            .as_deref()
-            .map(|d| normalize_dir_key(d) == dir_key)
-            .unwrap_or(false);
-        let mut reused_result: Option<(String, String, String)> = None;
-        if bound_match {
-            if let Some(bound_sid) = cursor.project_session_id.clone() {
-                if let Ok(out) = send_to_existing_session(&cli_path, &bound_sid, &full_message) {
-                    let title = cursor
-                        .project_session_title
-                        .clone()
-                        .unwrap_or_else(|| dedicated_title.clone());
-                    reused_result = Some((bound_sid, title, out));
-                }
-            }
-        }
-
-        if let Some((sid, title, out)) = reused_result {
-            session_id = sid;
-            session_title = title;
-            cli_output = out;
-            reused_session = true;
-        } else {
-            // 2) 检查同项目 worktree 下是否已有 LoomTree同步 专属会话，有则直接复用
-            let (worktree_id, worktree_selector) = ensure_project_worktree(&cli_path, target_dir)?;
-            let mut found_existing: Option<(String, String, String)> = None;
-            if let Ok(list_out) = run_orca_cli(&cli_path, &["agent", "list", "--json"]) {
-                if list_out.status.success() {
-                    let list_stdout = String::from_utf8_lossy(&list_out.stdout);
-                    if let Some((existing_sid, existing_title)) =
-                        extract_existing_sync_chat_for_worktree(
-                            &list_stdout,
-                            &worktree_id,
-                            &dedicated_title,
-                        )
-                    {
-                        if let Ok(out) =
-                            send_to_existing_session(&cli_path, &existing_sid, &full_message)
-                        {
-                            found_existing = Some((existing_sid, existing_title, out));
-                        }
-                    }
-                }
-            }
-
-            if let Some((sid, title, out)) = found_existing {
-                session_id = sid;
-                session_title = title;
-                cli_output = out;
-                reused_session = true;
-            } else {
-                // 3) 确实不存在可用专属会话时，新建 1 个并命名绑定
-                let agent_id = resolve_default_agent_id(&cli_path);
-                let (new_sid, out) = launch_and_name_dedicated_chat(
-                    &cli_path,
-                    &agent_id,
-                    &worktree_selector,
-                    &worktree_id,
-                    &dedicated_title,
-                    &full_message,
-                )?;
-                session_id = new_sid;
-                session_title = dedicated_title.clone();
-                cli_output = out;
-                reused_session = false;
-            }
-
-            cursor.project_session_id = Some(session_id.clone());
-            cursor.project_session_title = Some(session_title.clone());
-            cursor.project_session_dir = Some(target_dir.to_string());
-        }
-    } else if strategy == "bot_dedicated" {
-        let target_bot = normalize_bot_address(target_bot_raw)?;
-        let short_name = target_bot.strip_prefix("bot:").unwrap_or(&target_bot).trim();
-        effective_target = target_bot.clone();
-
-        // 1) 优先复用已绑定的 Bot 专属子会话
-        let mut reused_result: Option<(String, String, String)> = None;
-        if cursor.bot_session_target.as_deref() == Some(&target_bot) {
-            if let Some(bound_sid) = cursor.bot_session_id.clone() {
-                if let Ok(out) = send_to_existing_session(&cli_path, &bound_sid, &full_message) {
-                    let title = cursor
-                        .bot_session_title
-                        .clone()
-                        .unwrap_or_else(|| dedicated_title.clone());
-                    reused_result = Some((bound_sid, title, out));
-                }
-            }
-        }
-
-        if let Some((sid, title, out)) = reused_result {
-            session_id = sid;
-            session_title = title;
-            cli_output = out;
-            reused_session = true;
-        } else {
-            // 2) 检查 Bot 名下已有非 Home 的 LoomTree同步 子会话
-            let mut found_existing: Option<(String, String, String)> = None;
-            if let Ok(chats_out) =
-                run_orca_cli(&cli_path, &["bot", "chats", "--bot", short_name, "--json"])
-            {
-                if chats_out.status.success() {
-                    let chats_stdout = String::from_utf8_lossy(&chats_out.stdout);
-                    if let Some((existing_sid, existing_title)) =
-                        extract_existing_bot_dedicated_chat(&chats_stdout, &dedicated_title)
-                    {
-                        if let Ok(out) =
-                            send_to_existing_session(&cli_path, &existing_sid, &full_message)
-                        {
-                            found_existing = Some((existing_sid, existing_title, out));
-                        } else {
-                            let raw_id = existing_sid
-                                .strip_prefix("orca_session_id:")
-                                .unwrap_or(&existing_sid);
-                            let _ = run_orca_cli(
-                                &cli_path,
-                                &["bot", "chats", "open", raw_id, "--bot", short_name, "--json"],
-                            );
-                            if let Ok(out) =
-                                send_to_existing_session(&cli_path, &existing_sid, &full_message)
-                            {
-                                found_existing = Some((existing_sid, existing_title, out));
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let Some((sid, title, out)) = found_existing {
-                session_id = sid;
-                session_title = title;
-                cli_output = out;
-                reused_session = true;
-            } else {
-                // 3) 尝试在 Bot 工作区新起专属子会话
-                let list_out = run_orca_cli(&cli_path, &["agent", "list", "--json"])?;
-                let list_stdout = String::from_utf8_lossy(&list_out.stdout);
-                let bot_wt_id = extract_bot_worktree_id(&list_stdout, short_name).ok_or_else(
-                    || {
-                        IoError::Sync(format!(
-                            "未找到 Bot「{short_name}」的工作区句柄，请先在 Orca 打开该 Bot，或在设置中切回「项目独立会话」"
-                        ))
-                    },
-                )?;
-                let bot_agent = run_orca_cli(&cli_path, &["bot", "list", "--json"])
-                    .ok()
-                    .and_then(|o| {
-                        extract_bot_agent_id(&String::from_utf8_lossy(&o.stdout), short_name)
-                    })
-                    .unwrap_or_else(|| resolve_default_agent_id(&cli_path));
-
-                let (new_sid, out) = launch_and_name_dedicated_chat(
-                    &cli_path,
-                    &bot_agent,
-                    &bot_wt_id,
-                    &bot_wt_id,
-                    &dedicated_title,
-                    &full_message,
-                )
-                .map_err(|e| {
-                    IoError::Sync(format!(
-                        "{e}。若 Orca 限制外部直接为 Bot 新建标签，请在设置中切换为「项目独立会话」"
-                    ))
-                })?;
-                session_id = new_sid;
-                session_title = dedicated_title.clone();
-                cli_output = out;
-                reused_session = false;
-            }
-
-            cursor.bot_session_id = Some(session_id.clone());
-            cursor.bot_session_title = Some(session_title.clone());
-            cursor.bot_session_target = Some(target_bot);
-        }
-    } else {
-        // bot_home：兼容投递给目标 Bot 主会话
-        let target_bot = normalize_bot_address(target_bot_raw)?;
-        let short_name = target_bot.strip_prefix("bot:").unwrap_or(&target_bot).trim();
-        session_id = resolve_bot_session_id(&cli_path, &target_bot)?;
-        cli_output = send_to_existing_session(&cli_path, &session_id, &full_message)?;
-        session_title = format!("{short_name} · Home");
-        reused_session = true;
-        effective_target = target_bot;
-    }
+    let (session_id, session_title, reused_session, cli_output, effective_target) =
+        deliver_message_to_orca_target(
+            root_path_str,
+            &cli_path,
+            strategy,
+            target_bot_raw,
+            project_dir_override,
+            &dedicated_title,
+            &full_message,
+            &mut cursor,
+            None,
+            None,
+            None,
+            false,
+        )?;
 
     let synced_at = Utc::now().to_rfc3339();
     cursor.last_synced_seq = max_seq;
@@ -4160,6 +4919,9 @@ mod tests {
                 project_session_id: Some("orca_session_id:p1".into()),
                 project_session_title: Some("LoomTree同步 · demo".into()),
                 project_session_dir: Some(root_str.into()),
+                project_session_agent: None,
+                project_session_model: None,
+                project_session_effort: None,
                 bot_session_id: Some("orca_session_id:b1".into()),
                 bot_session_title: Some("LoomTree同步 · demo".into()),
                 bot_session_target: Some("bot:demo-bot".into()),
@@ -4687,6 +5449,96 @@ mod tests {
         assert_eq!(bots[1].agent, "claude");
         assert!(bots[1].paused);
         assert!(extract_local_orca_bots("{invalid json").is_empty());
+    }
+
+    #[test]
+    fn extract_orca_agent_catalog_merges_efforts_and_chat_efforts() {
+        let installed = r#"{
+            "ok": true,
+            "result": {
+                "agents": [
+                    { "id": "agent-a", "name": "Alpha Agent", "default": true },
+                    { "id": "agent-b", "name": "Beta Agent", "default": false }
+                ]
+            }
+        }"#;
+        let models = r#"{
+            "ok": true,
+            "result": [
+                {
+                    "agent": "agent-a",
+                    "models": [
+                        {
+                            "id": "m1",
+                            "label": "Model One",
+                            "isDefault": true,
+                            "efforts": [
+                                { "value": "low", "label": "Low" },
+                                { "value": "high", "label": "High" }
+                            ],
+                            "defaultEffort": "high"
+                        }
+                    ]
+                },
+                {
+                    "agent": "agent-b",
+                    "models": [
+                        {
+                            "id": "m2",
+                            "label": "Model Two",
+                            "isDefault": false,
+                            "efforts": [],
+                            "chatEfforts": [
+                                { "value": "medium", "label": "Medium" },
+                                { "value": "max", "label": "Max" }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }"#;
+        let catalog = extract_orca_agent_catalog(installed, models);
+        assert_eq!(catalog.len(), 2);
+        assert_eq!(catalog[0].id, "agent-a");
+        assert!(catalog[0].is_default);
+        assert_eq!(catalog[0].models.len(), 1);
+        assert_eq!(catalog[0].models[0].efforts.len(), 2);
+        assert_eq!(catalog[0].models[0].default_effort.as_deref(), Some("high"));
+
+        assert_eq!(catalog[1].id, "agent-b");
+        assert_eq!(catalog[1].models[0].efforts.len(), 2);
+        assert_eq!(catalog[1].models[0].efforts[0].value, "medium");
+        assert_eq!(catalog[1].models[0].efforts[1].value, "max");
+    }
+
+    #[test]
+    fn extract_orca_chat_history_parses_entries_and_state() {
+        let sample = r#"{
+            "ok": true,
+            "result": {
+                "agent": "antigravity",
+                "state": "done",
+                "entries": [
+                    { "kind": "message", "role": "user", "text": "帮我梳理下一步" },
+                    { "kind": "tool", "role": "system", "text": "ignored" },
+                    { "kind": "message", "role": "assistant", "text": "已整理完成" },
+                    { "kind": "message", "role": "assistant", "text": "   " }
+                ]
+            }
+        }"#;
+        let (agent, state, entries) = extract_orca_chat_history(sample);
+        assert_eq!(agent.as_deref(), Some("antigravity"));
+        assert_eq!(state, "done");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].role, "user");
+        assert_eq!(entries[0].text, "帮我梳理下一步");
+        assert_eq!(entries[1].role, "assistant");
+        assert_eq!(entries[1].text, "已整理完成");
+
+        let (a2, s2, e2) = extract_orca_chat_history("{broken");
+        assert!(a2.is_none());
+        assert_eq!(s2, "unknown");
+        assert!(e2.is_empty());
     }
 
     #[test]

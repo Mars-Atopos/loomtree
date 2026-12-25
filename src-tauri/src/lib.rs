@@ -1,16 +1,27 @@
+mod chat_bridge;
 mod fs_watcher;
 mod updater;
 mod workspace_io;
 
+use chat_bridge::{OpenAiChatRequestInput, OpenAiChatResponse};
 use fs_watcher::WorkspaceWatcherManager;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 use workspace_io::{
     ArtifactContent, CreateNodeInput, CreateWorkspaceInput, LocalOrcaBotInfo, MergeNodesInput,
-    MergeNodesResult, ReparentNodeInput, ReparentNodeResult, SavedProjectSummary, SyncPushResult,
+    MergeNodesResult, OrcaAgentCatalogEntry, OrcaBotRuntimeUpdateResult, OrcaChatHistory,
+    OrcaChatSendResult, ReparentNodeInput, ReparentNodeResult, SavedProjectSummary, SyncPushResult,
     TrashSummary, UnmergeNodesInput, UpdateNodeInput, UpsertPhaseInput, WorkflowNodeMeta,
     WorkspaceConfig, WorkspaceLayoutState, WorkspaceSnapshot, WorkspaceSyncStatus,
 };
+
+fn openai_secret_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("获取应用配置目录失败: {e}"))?;
+    Ok(dir.join("openai_secret.json"))
+}
 
 fn app_settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -87,6 +98,110 @@ fn create_new_workspace(app: AppHandle, input: CreateWorkspaceInput) -> Result<S
 #[tauri::command]
 fn list_local_orca_bots(custom_orca_cli: Option<String>) -> Vec<LocalOrcaBotInfo> {
     workspace_io::list_local_orca_bots(custom_orca_cli.as_deref())
+}
+
+#[tauri::command]
+fn list_local_orca_agents_and_models(
+    custom_orca_cli: Option<String>,
+) -> Vec<OrcaAgentCatalogEntry> {
+    workspace_io::list_local_orca_agents_and_models(custom_orca_cli.as_deref())
+}
+
+#[tauri::command]
+fn update_orca_bot_runtime_config(
+    target_bot: String,
+    agent: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    custom_orca_cli: Option<String>,
+) -> Result<OrcaBotRuntimeUpdateResult, String> {
+    workspace_io::update_orca_bot_runtime_config(
+        &target_bot,
+        agent.as_deref(),
+        model.as_deref(),
+        effort.as_deref(),
+        custom_orca_cli.as_deref(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn read_orca_chat_history(
+    root_path: String,
+    target_bot: String,
+    custom_orca_cli: Option<String>,
+    session_strategy: Option<String>,
+    project_dir_override: Option<String>,
+    limit: Option<usize>,
+) -> Result<OrcaChatHistory, String> {
+    workspace_io::read_orca_chat_history(
+        &root_path,
+        &target_bot,
+        custom_orca_cli.as_deref(),
+        session_strategy.as_deref(),
+        project_dir_override.as_deref(),
+        limit.unwrap_or(30),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn send_orca_chat_message(
+    root_path: String,
+    message: String,
+    attach_pending_changes: bool,
+    target_bot: String,
+    custom_orca_cli: Option<String>,
+    session_strategy: Option<String>,
+    project_dir_override: Option<String>,
+    agent_override: Option<String>,
+    model_override: Option<String>,
+    effort_override: Option<String>,
+    start_new_session: Option<bool>,
+) -> Result<OrcaChatSendResult, String> {
+    workspace_io::send_orca_chat_message(
+        &root_path,
+        &message,
+        attach_pending_changes,
+        &target_bot,
+        custom_orca_cli.as_deref(),
+        session_strategy.as_deref(),
+        project_dir_override.as_deref(),
+        agent_override.as_deref(),
+        model_override.as_deref(),
+        effort_override.as_deref(),
+        start_new_session.unwrap_or(false),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn has_openai_api_key(app: AppHandle) -> bool {
+    openai_secret_file_path(&app)
+        .ok()
+        .and_then(|p| chat_bridge::load_openai_api_key(&p))
+        .is_some()
+}
+
+#[tauri::command]
+fn save_openai_api_key(app: AppHandle, api_key: String) -> Result<(), String> {
+    let file = openai_secret_file_path(&app)?;
+    chat_bridge::save_openai_api_key(&file, &api_key)
+}
+
+#[tauri::command]
+fn clear_openai_api_key(app: AppHandle) -> Result<(), String> {
+    let file = openai_secret_file_path(&app)?;
+    chat_bridge::clear_openai_api_key(&file)
+}
+
+#[tauri::command]
+async fn send_openai_chat_message(
+    app: AppHandle,
+    input: OpenAiChatRequestInput,
+) -> Result<OpenAiChatResponse, String> {
+    let file = openai_secret_file_path(&app)?;
+    chat_bridge::send_openai_chat_message(&file, input).await
 }
 
 #[tauri::command]
@@ -483,6 +598,14 @@ pub fn run() {
             remove_saved_project,
             create_new_workspace,
             list_local_orca_bots,
+            list_local_orca_agents_and_models,
+            update_orca_bot_runtime_config,
+            read_orca_chat_history,
+            send_orca_chat_message,
+            has_openai_api_key,
+            save_openai_api_key,
+            clear_openai_api_key,
+            send_openai_chat_message,
             load_workspace,
             read_artifact,
             save_layout,

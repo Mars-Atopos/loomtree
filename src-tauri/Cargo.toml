@@ -1,6 +1,6 @@
 [package]
 name = "loomtree"
-version = "0.2.0"
+version = "0.3.0"
 description = "LoomTree — Progressive composite graph local-first workflow desktop app"
 authors = ["LoomTree Contributors"]
 edition = "2021"
@@ -23,3 +23,4 @@ serde_yaml_ng = "0.10"
 notify = "7"
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }

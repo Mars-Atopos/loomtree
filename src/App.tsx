@@ -6,6 +6,7 @@ import { useUpdaterStore } from "@/store/useUpdaterStore";
 import { TopBar } from "@/components/layout/TopBar";
 import { RightProjectSidebar } from "@/components/layout/RightProjectSidebar";
 import { LeftNodeDrawer } from "@/components/layout/LeftNodeDrawer";
+import { ProjectChatPanel } from "@/components/panels/ProjectChatPanel";
 import { WorkflowCanvas } from "@/components/canvas/WorkflowCanvas";
 import { NodeEditorModal } from "@/components/modals/NodeEditorModal";
 import { NodeMergeModal } from "@/components/modals/NodeMergeModal";
@@ -72,6 +73,14 @@ export function App() {
         if (!ws.workspacePath) return;
         e.preventDefault();
         void ws.reloadWorkspace(undefined, { manual: true });
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
+        const ws = useWorkspaceStore.getState();
+        if (!ws.snapshot) return;
+        e.preventDefault();
+        ws.toggleChatPanel();
         return;
       }
 
@@ -145,6 +154,7 @@ export function App() {
           <section className="relative min-w-0 flex-1 overflow-hidden">
             <WorkflowCanvas />
             <LeftNodeDrawer />
+            <ProjectChatPanel />
           </section>
           <RightProjectSidebar />
         </main>

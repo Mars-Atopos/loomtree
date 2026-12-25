@@ -233,7 +233,6 @@ function WorkflowCanvasInner() {
   const isEditMode = canvasMode === "edit";
   const statusFilter = useWorkspaceStore((s) => s.statusFilter);
   const showFalsified = useWorkspaceStore((s) => s.showFalsified);
-  const searchQuery = useWorkspaceStore((s) => s.searchQuery);
   const focusRequest = useWorkspaceStore((s) => s.focusRequest);
   const activePhaseId = useWorkspaceStore((s) => s.activePhaseId);
   const layerTransitionKind = useWorkspaceStore((s) => s.layerTransitionKind);
@@ -636,20 +635,10 @@ function WorkflowCanvasInner() {
     [activeHostIds, expandedNestedStepIds, frameworkBasePositions, hierarchy]
   );
 
-  const queryLower = searchQuery.trim().toLowerCase();
-
   const matchesFilter = useCallback(
-    (meta: WorkflowNodeMeta): boolean => {
-      const okStatus = statusFilter === "ALL" || meta.status === statusFilter;
-      const okQuery =
-        !queryLower ||
-        meta.title.toLowerCase().includes(queryLower) ||
-        meta.id.toLowerCase().includes(queryLower) ||
-        meta.distilledSummary.toLowerCase().includes(queryLower) ||
-        meta.artifacts.some((a) => a.fileName.toLowerCase().includes(queryLower));
-      return okStatus && okQuery;
-    },
-    [queryLower, statusFilter]
+    (meta: WorkflowNodeMeta): boolean =>
+      statusFilter === "ALL" || meta.status === statusFilter,
+    [statusFilter]
   );
 
   const panToShowHostPopup = useCallback(

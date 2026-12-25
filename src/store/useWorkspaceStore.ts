@@ -134,8 +134,26 @@ let layoutSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let unlistenWatcher: (() => void) | null = null;
 
 const LEFT_NODE_DRAWER_WIDTH_KEY = "loomtree.leftNodeDrawerWidth";
+const CHAT_PANEL_WIDTH_KEY = "loomtree.chatPanelWidth";
 const MIN_NODE_DRAWER_WIDTH = 360;
 const MAX_NODE_DRAWER_WIDTH = 720;
+const MIN_CHAT_PANEL_WIDTH = 360;
+const MAX_CHAT_PANEL_WIDTH = 680;
+
+function readInitialChatPanelWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(CHAT_PANEL_WIDTH_KEY);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.round(Math.min(MAX_CHAT_PANEL_WIDTH, Math.max(MIN_CHAT_PANEL_WIDTH, parsed)));
+      }
+    }
+  } catch {
+    // 忽略受限存储
+  }
+  return 420;
+}
 
 function clampNodeDrawerWidth(width: number): number {
   const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
@@ -186,6 +204,10 @@ interface WorkspaceStoreState {
   savedProjectsLoading: boolean;
   projectSwitcherOpen: boolean;
 
+  // 右侧 AI / Orca 对话面板状态
+  chatPanelOpen: boolean;
+  chatPanelWidth: number;
+
   // 选中与视图过滤状态
   selectedNodeId: string | null;
   selectedArtifactFile: string | null;
@@ -204,7 +226,6 @@ interface WorkspaceStoreState {
   redoStack: WorkspaceUndoAction[];
   statusFilter: NodeStatus | "ALL";
   showFalsified: boolean;
-  searchQuery: string;
   focusRequest: { nodeId: string; nonce: number } | null;
 
   // 两层分期钻取视图状态（null 表示 L0 项目总览层）
@@ -278,7 +299,10 @@ interface WorkspaceStoreState {
   clearInlineRenameRequest: () => void;
   setStatusFilter: (status: NodeStatus | "ALL") => void;
   toggleShowFalsified: () => void;
-  setSearchQuery: (q: string) => void;
+  openChatPanel: () => void;
+  closeChatPanel: () => void;
+  toggleChatPanel: () => void;
+  setChatPanelWidth: (width: number) => void;
   updateNodePosition: (nodeId: string, position: Position) => void;
   updateViewport: (viewport: ViewportState) => void;
   resetAutoLayout: () => void;
@@ -419,6 +443,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   savedProjectsLoading: false,
   projectSwitcherOpen: false,
 
+  chatPanelOpen: false,
+  chatPanelWidth: readInitialChatPanelWidth(),
+
   selectedNodeId: null,
   selectedArtifactFile: null,
   artifactContent: null,
@@ -436,7 +463,6 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   redoStack: [],
   statusFilter: "ALL",
   showFalsified: true,
-  searchQuery: "",
   focusRequest: null,
   activePhaseId: null,
   layerTransitionKind: null,
@@ -936,7 +962,20 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   setStatusFilter: (status) => set({ statusFilter: status }),
   toggleShowFalsified: () =>
     set((state) => ({ showFalsified: !state.showFalsified })),
-  setSearchQuery: (q) => set({ searchQuery: q }),
+  openChatPanel: () => set({ chatPanelOpen: true }),
+  closeChatPanel: () => set({ chatPanelOpen: false }),
+  toggleChatPanel: () => set((state) => ({ chatPanelOpen: !state.chatPanelOpen })),
+  setChatPanelWidth: (width) => {
+    const clamped = Math.round(
+      Math.min(MAX_CHAT_PANEL_WIDTH, Math.max(MIN_CHAT_PANEL_WIDTH, width))
+    );
+    try {
+      window.localStorage.setItem(CHAT_PANEL_WIDTH_KEY, String(clamped));
+    } catch {
+      // 忽略受限存储
+    }
+    set({ chatPanelWidth: clamped });
+  },
 
   updateNodePosition: (nodeId, position) => {
     const nextLayout = produce(get().layout, (draft) => {

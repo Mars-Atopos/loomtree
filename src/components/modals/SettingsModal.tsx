@@ -30,10 +30,13 @@ import {
 import { useUpdaterStore } from "@/store/useUpdaterStore";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import {
+  clearOpenAiApiKeyApi,
+  hasOpenAiApiKeyApi,
   inspectWorkspaceTrashApi,
   isTauriRuntime,
   listLocalOrcaBotsApi,
   pickDirectoryWithTitle,
+  saveOpenAiApiKeyApi,
 } from "@/services/tauriApi";
 import type {
   LocalOrcaBotInfo,
@@ -235,6 +238,10 @@ export function SettingsModal() {
   const [trashLoading, setTrashLoading] = useState(false);
   const [localBots, setLocalBots] = useState<LocalOrcaBotInfo[]>([]);
   const [localBotsLoading, setLocalBotsLoading] = useState(false);
+  const [hasOpenAiKey, setHasOpenAiKey] = useState(false);
+  const [openAiKeyDraft, setOpenAiKeyDraft] = useState("");
+  const [openAiKeyMsg, setOpenAiKeyMsg] = useState<string | null>(null);
+  const [openAiKeyBusy, setOpenAiKeyBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -397,6 +404,10 @@ export function SettingsModal() {
   useEffect(() => {
     if (open && activeTab === "updates") {
       void useUpdaterStore.getState().loadMeta();
+    }
+    if (open && activeTab === "api") {
+      setOpenAiKeyMsg(null);
+      void hasOpenAiApiKeyApi().then((ok) => setHasOpenAiKey(ok));
     }
   }, [activeTab, open]);
 
@@ -1998,8 +2009,8 @@ export function SettingsModal() {
             {activeTab === "api" && (
               <div className="flex flex-col gap-3">
                 <SectionHeading
-                  title="API 与模型接入（预留骨架）"
-                  subtitle="此处先保留结构化配置位置，当前版本不发起外部模型请求，也不落盘保存明文 API Key。"
+                  title="API 与模型接入（OpenAI 兼容对话）"
+                  subtitle="配置后可在右侧「AI 对话」面板切换到 OpenAI 兼容通道讨论方案；API Key 仅保存在本机应用目录 openai_secret.json，绝不写入工作区或 app_settings.json。"
                 />
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -2023,8 +2034,8 @@ export function SettingsModal() {
                       className="prism-input h-8 px-2.5 text-xs"
                     >
                       <option value="openai-compatible">OpenAI 兼容接口</option>
-                      <option value="anthropic">Anthropic 协议</option>
-                      <option value="local-ollama">本地 Ollama</option>
+                      <option value="local-ollama">本地 Ollama（免 Key）</option>
+                      <option value="anthropic">Anthropic 协议（预留）</option>
                     </select>
                   </label>
 
@@ -2039,7 +2050,7 @@ export function SettingsModal() {
                       type="text"
                       value={api.model}
                       onChange={(e) => updateApi({ model: e.target.value })}
-                      placeholder="例如：gpt-4.1 / claude-sonnet-4"
+                      placeholder="例如：gpt-4.1 / deepseek-chat / qwen2.5"
                       className="prism-input font-mono-heading h-8 px-2.5 text-xs"
                     />
                   </label>
@@ -2056,21 +2067,121 @@ export function SettingsModal() {
                     type="text"
                     value={api.baseUrl}
                     onChange={(e) => updateApi({ baseUrl: e.target.value })}
-                    placeholder="https://api.example.com/v1"
+                    placeholder="https://api.openai.com/v1 或 http://localhost:11434/v1"
                     className="prism-input font-mono-heading h-8 px-2.5 text-xs"
                   />
                 </label>
 
                 <div
-                  className="rounded-xl border px-3.5 py-3 text-[11px] leading-relaxed"
+                  className="flex flex-col gap-2 rounded-xl border px-3.5 py-3"
                   style={{
-                    borderColor: "var(--prism-warn-bd)",
-                    backgroundColor: "var(--prism-warn-bg)",
-                    color: "var(--prism-warn-fg)",
+                    borderColor: "var(--prism-border-default)",
+                    backgroundColor: "var(--prism-bg-card)",
                   }}
                 >
-                  出于安全规范，当前版本不提供明文 API Key 输入框，也不把密钥写入{" "}
-                  <code className="font-mono-heading">app_settings.json</code>。后续正式接入时将优先采用系统钥匙串或环境变量注入。
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-xs font-medium"
+                      style={{ color: "var(--prism-text-primary)" }}
+                    >
+                      本机 API Key
+                    </span>
+                    <span
+                      className="rounded-full px-2 py-0.5 text-[10px] font-medium"
+                      style={{
+                        backgroundColor: hasOpenAiKey
+                          ? "var(--prism-st-done-bg)"
+                          : "var(--prism-bg-pill)",
+                        color: hasOpenAiKey
+                          ? "var(--prism-st-done-fg)"
+                          : "var(--prism-text-muted)",
+                      }}
+                    >
+                      {hasOpenAiKey ? "已保存在本机" : "未配置"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      value={openAiKeyDraft}
+                      onChange={(e) => setOpenAiKeyDraft(e.target.value)}
+                      placeholder={
+                        hasOpenAiKey
+                          ? "已保存密钥（输入新值并点击保存即可覆盖）"
+                          : "输入 API Key，本地 Ollama 可留空"
+                      }
+                      aria-label="本机 OpenAI 兼容 API Key"
+                      className="prism-input font-mono-heading h-8 min-w-0 flex-1 px-2.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={openAiKeyBusy || !openAiKeyDraft.trim() || !isTauriRuntime()}
+                      onClick={() => {
+                        setOpenAiKeyBusy(true);
+                        void saveOpenAiApiKeyApi(openAiKeyDraft.trim())
+                          .then(() => {
+                            setHasOpenAiKey(true);
+                            setOpenAiKeyDraft("");
+                            setOpenAiKeyMsg("已保存至本机应用目录，不会随项目分享或 Git 泄露。");
+                          })
+                          .catch((err) =>
+                            setOpenAiKeyMsg(err instanceof Error ? err.message : String(err))
+                          )
+                          .finally(() => setOpenAiKeyBusy(false));
+                      }}
+                      className="h-8 shrink-0 cursor-pointer rounded-lg px-3 text-xs font-semibold disabled:opacity-45"
+                      style={{
+                        backgroundColor: "var(--prism-accent)",
+                        color: "var(--prism-accent-fg)",
+                      }}
+                    >
+                      保存密钥
+                    </button>
+                    {hasOpenAiKey && (
+                      <button
+                        type="button"
+                        disabled={openAiKeyBusy || !isTauriRuntime()}
+                        onClick={() => {
+                          setOpenAiKeyBusy(true);
+                          void clearOpenAiApiKeyApi()
+                            .then(() => {
+                              setHasOpenAiKey(false);
+                              setOpenAiKeyMsg("已清除本机保存的 API Key。");
+                            })
+                            .catch((err) =>
+                              setOpenAiKeyMsg(err instanceof Error ? err.message : String(err))
+                            )
+                            .finally(() => setOpenAiKeyBusy(false));
+                        }}
+                        className="h-8 shrink-0 cursor-pointer rounded-lg border px-2.5 text-xs"
+                        style={{
+                          borderColor: "var(--prism-border-default)",
+                          color: "var(--prism-st-blocked-fg)",
+                        }}
+                      >
+                        清除密钥
+                      </button>
+                    )}
+                  </div>
+                  {openAiKeyMsg && (
+                    <div
+                      className="text-[11px]"
+                      style={{ color: "var(--prism-text-muted)" }}
+                    >
+                      {openAiKeyMsg}
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  className="rounded-xl border px-3.5 py-2.5 text-[11px] leading-relaxed"
+                  style={{
+                    borderColor: "var(--prism-border-subtle)",
+                    backgroundColor: "var(--prism-bg-card)",
+                    color: "var(--prism-text-muted)",
+                  }}
+                >
+                  密钥仅隔离保存在系统 <code className="font-mono-heading">%APPDATA%\dev.loomtree.desktop\openai_secret.json</code>，前端不会回显明文。通过 OpenAI 兼容接口对话仅用于问答和方案梳理；如需 AI 直接读写项目文件并实时更新画布，请在对话面板切换至 Orca 会话。
                 </div>
               </div>
             )}

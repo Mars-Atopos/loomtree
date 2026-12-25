@@ -7,14 +7,12 @@ import {
   Folder,
   GitBranch,
   LayoutGrid,
+  MessageSquareText,
   Palette,
   Plus,
   Radio,
   RefreshCw,
-  Search,
-  Send,
   Settings,
-  X,
 } from "lucide-react";
 import {
   ALL_NODE_STATUSES,
@@ -37,21 +35,19 @@ export function TopBar() {
   const refreshing = useWorkspaceStore((s) => s.refreshing);
   const statusFilter = useWorkspaceStore((s) => s.statusFilter);
   const showFalsified = useWorkspaceStore((s) => s.showFalsified);
-  const searchQuery = useWorkspaceStore((s) => s.searchQuery);
   const canvasMode = useWorkspaceStore((s) => s.canvasMode);
   const isEditMode = canvasMode === "edit";
+  const chatPanelOpen = useWorkspaceStore((s) => s.chatPanelOpen);
+  const toggleChatPanel = useWorkspaceStore((s) => s.toggleChatPanel);
 
   const projectSwitcherOpen = useWorkspaceStore((s) => s.projectSwitcherOpen);
   const openProjectSwitcher = useWorkspaceStore((s) => s.openProjectSwitcher);
   const reloadWorkspace = useWorkspaceStore((s) => s.reloadWorkspace);
   const setStatusFilter = useWorkspaceStore((s) => s.setStatusFilter);
   const toggleShowFalsified = useWorkspaceStore((s) => s.toggleShowFalsified);
-  const setSearchQuery = useWorkspaceStore((s) => s.setSearchQuery);
   const resetAutoLayout = useWorkspaceStore((s) => s.resetAutoLayout);
   const openCreateNodeModal = useWorkspaceStore((s) => s.openCreateNodeModal);
   const syncStatus = useWorkspaceStore((s) => s.syncStatus);
-  const syncingToBot = useWorkspaceStore((s) => s.syncingToBot);
-  const pushSyncToBot = useWorkspaceStore((s) => s.pushSyncToBot);
 
   const openSettings = useSettingsStore((s) => s.openSettings);
   const hasUnseenBadge = useUpdaterStore((s) => s.hasUnseenBadge);
@@ -136,32 +132,18 @@ export function TopBar() {
     PRISM_THEMES.find((t) => t.id === theme) ?? PRISM_THEMES[0];
   const shortBotName = targetBot.trim().replace(/^bot:/i, "") || "未选Bot";
   const pendingCount = syncStatus?.pendingCount ?? 0;
-  const syncLabel =
-    sessionStrategy === "project_dedicated"
-      ? "项目独立会话"
-      : sessionStrategy === "bot_dedicated"
-        ? `Bot专聊 · ${shortBotName}`
-        : `Bot主聊 · ${shortBotName}`;
-  const syncAriaLabel =
-    sessionStrategy === "project_dedicated"
-      ? "同步到当前项目独立会话"
-      : sessionStrategy === "bot_dedicated"
-        ? `同步给 ${shortBotName} 独立子会话`
-        : `同步给 ${shortBotName} 主会话`;
   const boundSessionTitle =
     sessionStrategy === "project_dedicated"
       ? syncStatus?.projectSessionTitle
       : sessionStrategy === "bot_dedicated"
         ? syncStatus?.botSessionTitle
         : undefined;
-  const syncTitle =
+  const chatBtnTitle =
     syncMode === "brief_only"
-      ? `仅本地摘要模式（点击刷新 .loomtree/agent_brief.md，待同步 ${pendingCount} 条）`
+      ? `打开项目对话面板（Ctrl+J · 当前未同步 ${pendingCount} 条，可切换 OpenAI 兼容或 Orca 会话）`
       : sessionStrategy === "project_dedicated"
-        ? `当前连接目标：项目独立会话（不打扰私聊 Bot）· ${boundSessionTitle ? `已绑定复用「${boundSessionTitle}」` : "首次点击同步将自动创建并绑定"} · 平时改动仅记本地日志，点此才推送（待同步 ${pendingCount} 条${syncStatus?.lastSyncedAt ? ` · 上次 ${syncStatus.lastSyncedAt}` : ""}）`
-        : sessionStrategy === "bot_dedicated"
-          ? `当前连接目标：Bot 独立子会话（${targetBot || "未填写"}）· ${boundSessionTitle ? `已绑定复用「${boundSessionTitle}」` : "首次点击同步将新建专属子会话"} · 平时改动仅记本地日志，点此才推送（待同步 ${pendingCount} 条）`
-          : `当前连接目标：Bot 主会话（${targetBot || "未填写"}）· 平时改动仅记本地日志，点此才推送（待同步 ${pendingCount} 条${syncStatus?.lastSyncedAt ? ` · 上次 ${syncStatus.lastSyncedAt}` : ""}）`;
+        ? `打开项目对话面板（Ctrl+J · 默认连接 Orca 项目独立会话${boundSessionTitle ? `「${boundSessionTitle}」` : ""}；画布改动实时写盘，发消息时自动附带 ${pendingCount} 条未同步变更）`
+        : `打开项目对话面板（Ctrl+J · 默认连接 ${shortBotName}；画布改动实时写盘，发消息时自动附带 ${pendingCount} 条未同步变更）`;
 
   return (
     <header
@@ -344,32 +326,31 @@ export function TopBar() {
         {snapshot && (
           <button
             type="button"
-            disabled={syncingToBot}
-            onClick={() => void pushSyncToBot()}
-            title={syncTitle}
-            aria-label={syncAriaLabel}
-            className="relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-medium transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={toggleChatPanel}
+            aria-expanded={chatPanelOpen}
+            aria-label={chatPanelOpen ? "收起项目 AI 对话面板" : "打开项目 AI 对话面板"}
+            title={chatBtnTitle}
+            className="relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors hover:opacity-90"
             style={{
-              borderColor:
-                pendingCount > 0
+              borderColor: chatPanelOpen
+                ? "var(--prism-accent-border)"
+                : pendingCount > 0
                   ? "var(--prism-st-progress-bd)"
                   : "var(--prism-border-default)",
-              backgroundColor:
-                pendingCount > 0
+              backgroundColor: chatPanelOpen
+                ? "var(--prism-accent-soft)"
+                : pendingCount > 0
                   ? "var(--prism-st-progress-bg)"
                   : "var(--prism-bg-card)",
-              color:
-                pendingCount > 0
+              color: chatPanelOpen
+                ? "var(--prism-accent-text)"
+                : pendingCount > 0
                   ? "var(--prism-st-progress-fg)"
                   : "var(--prism-text-secondary)",
             }}
           >
-            {syncingToBot ? (
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Send className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span className={isEditMode ? "hidden 2xl:inline" : "hidden xl:inline"}>{syncLabel}</span>
+            <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>AI 对话</span>
             {pendingCount > 0 && (
               <span
                 className="font-mono-heading inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold"
@@ -383,33 +364,6 @@ export function TopBar() {
             )}
           </button>
         )}
-
-        <div className="relative flex items-center">
-          <Search
-            className="pointer-events-none absolute left-2.5 h-3.5 w-3.5"
-            style={{ color: "var(--prism-text-placeholder)" }}
-            aria-hidden="true"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="过滤节点 / SQL..."
-            aria-label="过滤节点或产物文件名"
-            className="prism-input h-7 w-32 pl-8 pr-6 text-xs xl:w-40"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              aria-label="清空搜索"
-              className="absolute right-1.5 cursor-pointer rounded p-0.5 hover:opacity-80"
-              style={{ color: "var(--prism-text-muted)" }}
-            >
-              <X className="h-3 w-3" aria-hidden="true" />
-            </button>
-          )}
-        </div>
 
         {/* 4 套 Obsidian Prism 主题切换器 */}
         <div ref={themeMenuRef} className="relative">

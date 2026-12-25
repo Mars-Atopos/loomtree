@@ -365,6 +365,83 @@ export interface LocalOrcaBotInfo {
   chatCount: number;
 }
 
+export type ChatChannelMode = "orca_project" | "orca_bot" | "openai";
+
+export interface OrcaChatEntry {
+  role: "user" | "assistant" | string;
+  text: string;
+  kind: string;
+}
+
+export interface OrcaEffortOption {
+  value: string;
+  label: string;
+}
+
+export interface OrcaModelInfo {
+  id: string;
+  label: string;
+  isDefault: boolean;
+  efforts: OrcaEffortOption[];
+  defaultEffort?: string;
+}
+
+export interface OrcaAgentCatalogEntry {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  models: OrcaModelInfo[];
+}
+
+export interface OrcaBotRuntimeUpdateResult {
+  botName: string;
+  agent?: string;
+  model?: string;
+  effort?: string;
+  message: string;
+}
+
+export interface OrcaChatHistory {
+  bound: boolean;
+  sessionId?: string;
+  sessionTitle?: string;
+  agent?: string;
+  model?: string;
+  effort?: string;
+  state: "done" | "working" | "unbound" | "unknown" | string;
+  entries: OrcaChatEntry[];
+}
+
+export interface OrcaChatSendResult {
+  sessionId: string;
+  sessionTitle: string;
+  reusedSession: boolean;
+  attachedChangeCount: number;
+  requestId?: string;
+  status: WorkspaceSyncStatus;
+}
+
+export interface OpenAiChatMessage {
+  role: "user" | "assistant" | "system";
+  content: string;
+}
+
+export interface OpenAiChatRequestInput {
+  rootPath?: string | null;
+  baseUrl: string;
+  model: string;
+  apiKeyOverride?: string | null;
+  reasoningEffort?: string | null;
+  messages: OpenAiChatMessage[];
+  includeWorkspaceBrief: boolean;
+}
+
+export interface OpenAiChatResponse {
+  reply: string;
+  model: string;
+  totalTokens?: number;
+}
+
 export function normalizeNodeStatus(raw: string): NodeStatus {
   const upper = raw.trim().toUpperCase();
   if (
