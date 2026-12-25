@@ -1,0 +1,19 @@
+id: node_p1_03_canvas
+title: "线性时间轴树与浏览 / 编辑双模式"
+status: DONE
+parentId: null
+phaseId: phase_1
+upstreamIds:
+  - node_p1_02_prism
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "确立从上到下时间线骨架 + 右侧弹性展开步骤，支持拖拽归属、重叠合并与 Ctrl+Z 撤销。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 架构设计与说明
+    updatedAt: "2026-12-26T02:00:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T02:00:00+08:00"
+updatedAt: "2026-12-26T02:00:00+08:00"
+completedAt: "2026-12-26T02:00:00+08:00"

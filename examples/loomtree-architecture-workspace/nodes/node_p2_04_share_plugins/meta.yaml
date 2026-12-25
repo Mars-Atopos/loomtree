@@ -1,0 +1,18 @@
+id: node_p2_04_share_plugins
+title: "项目归档分享包与 SPEC §8 插件生态"
+status: PLANNING
+parentId: null
+phaseId: phase_2
+upstreamIds:
+  - node_p2_03_orca_transparency
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "后续规划导出可分享的脱敏项目包格式，并逐步开放自定义渲染器与本地桥接插件插槽。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 架构设计与说明
+    updatedAt: "2026-12-26T02:00:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T02:00:00+08:00"
+updatedAt: "2026-12-26T02:00:00+08:00"

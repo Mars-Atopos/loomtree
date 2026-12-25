@@ -2,6 +2,7 @@ id: node_falsified_erp
 title: 用 ods_erp_raw_log 补全缺失物流单号
 status: FALSIFIED
 parentId: node_root_001
+phaseId: phase_1
 upstreamIds:
   - node_orders_pull
 isMergedGroup: false

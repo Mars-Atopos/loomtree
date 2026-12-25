@@ -6,15 +6,25 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Maximize2, Minimize2, Minus, Plus, ScanSearch } from "lucide-react";
+import {
+  Maximize2,
+  Minimize2,
+  Minus,
+  Plus,
+  RefreshCw,
+  ScanSearch,
+} from "lucide-react";
 import type { ArtifactType } from "@/types/schema";
 
 interface ArtifactStagePreviewProps {
   artifactType: ArtifactType;
   fileKey: string;
+  contentVersion?: string;
   mode: "thumbnail" | "expanded";
   onRequestExpand: () => void;
   onRequestCollapse: () => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
   children: ReactNode;
 }
 
@@ -36,9 +46,12 @@ function defaultNaturalWidth(type: ArtifactType): number {
 export function ArtifactStagePreview({
   artifactType,
   fileKey,
+  contentVersion,
   mode,
   onRequestExpand,
   onRequestCollapse,
+  onRefresh,
+  refreshing = false,
   children,
 }: ArtifactStagePreviewProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -101,6 +114,13 @@ export function ArtifactStagePreview({
       window.clearTimeout(timer);
     };
   }, [fileKey, mode, measureSizes]);
+
+  // 内容原地刷新后重新测量尺寸，不重置用户手动倍率
+  useEffect(() => {
+    if (!contentVersion) return;
+    const raf = window.requestAnimationFrame(measureSizes);
+    return () => window.cancelAnimationFrame(raf);
+  }, [contentVersion, measureSizes]);
 
   // 监听视口和内容尺寸变化（rAF 合批避免 ResizeObserver loop）
   useEffect(() => {
@@ -202,6 +222,31 @@ export function ArtifactStagePreview({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {onRefresh && (
+            <button
+              type="button"
+              disabled={refreshing}
+              aria-busy={refreshing}
+              onClick={onRefresh}
+              title="重新从磁盘读取当前脚本与节点文件"
+              aria-label="刷新当前脚本与节点文件"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-2 text-[10.5px] font-medium transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              style={{
+                borderColor: "var(--prism-border-default)",
+                backgroundColor: "var(--prism-bg-card)",
+                color: "var(--prism-text-secondary)",
+              }}
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`}
+                style={
+                  refreshing ? { color: "var(--prism-st-done-hex)" } : undefined
+                }
+                aria-hidden="true"
+              />
+              <span>{refreshing ? "刷新中" : "刷新"}</span>
+            </button>
+          )}
           {mode === "expanded" ? (
             <>
               <button

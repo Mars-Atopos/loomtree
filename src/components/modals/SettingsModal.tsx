@@ -32,9 +32,14 @@ import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import {
   inspectWorkspaceTrashApi,
   isTauriRuntime,
+  listLocalOrcaBotsApi,
   pickDirectoryWithTitle,
 } from "@/services/tauriApi";
-import type { SyncSessionStrategy, TrashSummary } from "@/types/schema";
+import type {
+  LocalOrcaBotInfo,
+  SyncSessionStrategy,
+  TrashSummary,
+} from "@/types/schema";
 import { PrismRimOverlay } from "@/components/effects/PrismRimOverlay";
 import { glideIndicator, springAnimate } from "@/utils/springMotion";
 import type { CanvasInputMode } from "@/hooks/useCanvasGestures";
@@ -228,6 +233,8 @@ export function SettingsModal() {
   const [inputMode, setInputMode] = useState<CanvasInputMode>(readCanvasInputMode);
   const [trashSummary, setTrashSummary] = useState<TrashSummary | null>(null);
   const [trashLoading, setTrashLoading] = useState(false);
+  const [localBots, setLocalBots] = useState<LocalOrcaBotInfo[]>([]);
+  const [localBotsLoading, setLocalBotsLoading] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -364,12 +371,27 @@ export function SettingsModal() {
     };
   }, [activeTab, open, workspacePath]);
 
-  // 切换到同步栏时刷新变更状态
+  const refreshLocalBots = async () => {
+    if (!isTauriRuntime()) return;
+    setLocalBotsLoading(true);
+    try {
+      const bots = await listLocalOrcaBotsApi(sync.orcaCliPath);
+      setLocalBots(bots);
+    } catch {
+      setLocalBots([]);
+    } finally {
+      setLocalBotsLoading(false);
+    }
+  };
+
+  // 切换到同步栏时刷新变更状态与本机 Orca Bot 列表
   useEffect(() => {
     if (open && activeTab === "sync") {
       void refreshSyncStatus();
+      void refreshLocalBots();
     }
-  }, [activeTab, open, refreshSyncStatus]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, open, refreshSyncStatus, sync.orcaCliPath]);
 
   // 切换到软件更新栏时加载应用版本信息
   useEffect(() => {
@@ -423,9 +445,6 @@ export function SettingsModal() {
       : activeStrategy === "bot_dedicated"
         ? syncStatus?.botSessionTitle
         : undefined;
-  const shortBoundId = activeBoundId
-    ? activeBoundId.replace(/^orca_session_id:/, "").slice(0, 10)
-    : null;
 
   return (
     <div
@@ -1191,6 +1210,28 @@ export function SettingsModal() {
                   subtitle="默认在项目文件夹下单独开 1 个 Agent 会话并持续复用，不打扰你的 Bot 主会话；也可随时切换为目标 Bot 的独立子会话或主会话。"
                 />
 
+                {/* 当前连接状态直观说明 */}
+                <div
+                  className="rounded-xl border px-3.5 py-2.5 text-[11px] leading-relaxed"
+                  style={{
+                    borderColor: "var(--prism-accent-border)",
+                    backgroundColor: "var(--prism-accent-soft)",
+                    color: "var(--prism-text-secondary)",
+                  }}
+                >
+                  <strong style={{ color: "var(--prism-text-primary)" }}>
+                    当前项目同步目标：
+                  </strong>
+                  {activeStrategy === "project_dedicated"
+                    ? activeBoundTitle
+                      ? `项目独立会话「${activeBoundTitle}」（不连接私聊 Bot）`
+                      : "项目独立会话（尚未首次推送，不连接私聊 Bot）"
+                    : sync.targetBot.trim()
+                      ? `${activeStrategy === "bot_dedicated" ? "Bot 独立子会话" : "Bot 主会话"}（${sync.targetBot.trim()}）`
+                      : "尚未指定 Bot，请在下方输入或点选本机 Bot"}
+                  。平时在 LoomTree 改节点/待办只记本地日志，点顶栏「纸飞机」才会推送给上述目标。
+                </div>
+
                 <div>
                   <div
                     className="mb-2 text-xs font-semibold"
@@ -1328,21 +1369,71 @@ export function SettingsModal() {
                       </div>
                     </div>
                   ) : (
-                    <label className="flex flex-col gap-1.5">
-                      <span
-                        className="text-xs font-medium"
-                        style={{ color: "var(--prism-text-secondary)" }}
-                      >
-                        目标 Orca Bot
-                      </span>
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="sync-target-bot-input"
+                          className="text-xs font-medium"
+                          style={{ color: "var(--prism-text-secondary)" }}
+                        >
+                          目标 Orca Bot
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => void refreshLocalBots()}
+                          disabled={!isTauriRuntime() || localBotsLoading}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:opacity-90 disabled:opacity-45"
+                          style={{ color: "var(--prism-accent-text)" }}
+                        >
+                          <RefreshCw
+                            className={`h-3 w-3 ${localBotsLoading ? "animate-spin" : ""}`}
+                            aria-hidden="true"
+                          />
+                          <span>刷新本机 Bot</span>
+                        </button>
+                      </div>
                       <input
+                        id="sync-target-bot-input"
                         type="text"
                         value={sync.targetBot}
                         onChange={(e) => updateSync({ targetBot: e.target.value })}
                         placeholder="例如：bot:my-bot（填你自己的 Orca Bot 名称）"
                         className="prism-input font-mono-heading h-8 px-2.5 text-xs"
                       />
-                      {!sync.targetBot.trim() && (
+                      {localBots.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {localBots.map((bot) => {
+                            const addr = `bot:${bot.name}`;
+                            const selected =
+                              sync.targetBot.trim() === addr ||
+                              sync.targetBot.trim() === bot.name;
+                            return (
+                              <button
+                                key={bot.id}
+                                type="button"
+                                onClick={() => updateSync({ targetBot: addr })}
+                                title={`点击选中 ${bot.name}（${bot.chatCount} 个对话${bot.paused ? " · 已暂停" : ""}）`}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] transition-colors hover:opacity-90"
+                                style={{
+                                  borderColor: selected
+                                    ? "var(--prism-accent-border)"
+                                    : "var(--prism-border-subtle)",
+                                  backgroundColor: selected
+                                    ? "var(--prism-accent-soft)"
+                                    : "var(--prism-bg-card)",
+                                  color: selected
+                                    ? "var(--prism-accent-text)"
+                                    : "var(--prism-text-secondary)",
+                                }}
+                              >
+                                <Bot className="h-3 w-3" aria-hidden="true" />
+                                <span>{bot.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {!sync.targetBot.trim() && localBots.length === 0 && (
                         <span
                           className="text-[10.5px] leading-snug"
                           style={{ color: "var(--prism-text-muted)" }}
@@ -1350,7 +1441,7 @@ export function SettingsModal() {
                           每位使用者只需填写自己本地 Orca 的 Bot 名称即可连接。
                         </span>
                       )}
-                    </label>
+                    </div>
                   )}
 
                   <label
@@ -1400,7 +1491,7 @@ export function SettingsModal() {
                         style={{ color: "var(--prism-text-muted)" }}
                       >
                         {activeBoundId
-                          ? `${activeBoundTitle ?? "LoomTree同步"}（${shortBoundId}…）· 下次直接复用`
+                          ? `${activeBoundTitle ?? "LoomTree同步"} · 已绑定，下次直接复用`
                           : "尚未绑定 · 首次同步时自动创建并绑定，后续复用同一会话"}
                       </div>
                     </div>

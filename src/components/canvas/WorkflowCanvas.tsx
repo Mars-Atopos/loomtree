@@ -56,12 +56,30 @@ import {
 } from "@/store/useWorkspaceStore";
 import { useThemeStore } from "@/store/useThemeStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
-import { glideIndicator } from "@/utils/springMotion";
+import {
+  animateLayerDrillIn,
+  animateLayerDrillOut,
+  glideIndicator,
+} from "@/utils/springMotion";
 import {
   CustomNode,
   type WorkflowFlowNode,
   type WorkflowNodeData,
 } from "@/components/canvas/CustomNode";
+import {
+  ProjectHeroNode,
+  type ProjectHeroFlowNode,
+} from "@/components/canvas/ProjectHeroNode";
+import {
+  PhaseContainerNode,
+  type PhaseContainerFlowNode,
+  type PhasePreviewItem,
+} from "@/components/canvas/PhaseContainerNode";
+import {
+  AddPhaseGhostNode,
+  type AddPhaseGhostFlowNode,
+} from "@/components/canvas/AddPhaseGhostNode";
+import { PhaseBreadcrumbBar } from "@/components/canvas/PhaseBreadcrumbBar";
 import {
   NODE_CARD_HEIGHT,
   NODE_CARD_WIDTH,
@@ -69,6 +87,8 @@ import {
   STEP_CARD_WIDTH,
   analyzeTreeHierarchy,
   computeExpandedStepOverlay,
+  computeGraphLayout,
+  computeOverviewLayout,
   getFrameworkFlowPredecessors,
   type StepOverlayLayout,
   type TreeHierarchyInfo,
@@ -78,8 +98,17 @@ import {
   type CanvasInputMode,
 } from "@/hooks/useCanvasGestures";
 
+type AnyFlowNode =
+  | WorkflowFlowNode
+  | ProjectHeroFlowNode
+  | PhaseContainerFlowNode
+  | AddPhaseGhostFlowNode;
+
 const nodeTypes = {
   workflowNode: CustomNode,
+  projectHero: ProjectHeroNode,
+  phaseContainer: PhaseContainerNode,
+  addPhaseGhost: AddPhaseGhostNode,
 };
 
 interface ContextMenuState {
@@ -206,9 +235,17 @@ function WorkflowCanvasInner() {
   const showFalsified = useWorkspaceStore((s) => s.showFalsified);
   const searchQuery = useWorkspaceStore((s) => s.searchQuery);
   const focusRequest = useWorkspaceStore((s) => s.focusRequest);
+  const activePhaseId = useWorkspaceStore((s) => s.activePhaseId);
+  const layerTransitionKind = useWorkspaceStore((s) => s.layerTransitionKind);
+  const layerTransitionNonce = useWorkspaceStore((s) => s.layerTransitionNonce);
 
   const selectNode = useWorkspaceStore((s) => s.selectNode);
   const closeNodeDrawer = useWorkspaceStore((s) => s.closeNodeDrawer);
+  const enterPhase = useWorkspaceStore((s) => s.enterPhase);
+  const exitPhaseToOverview = useWorkspaceStore((s) => s.exitPhaseToOverview);
+  const openCreatePhaseModal = useWorkspaceStore((s) => s.openCreatePhaseModal);
+  const openEditPhaseModal = useWorkspaceStore((s) => s.openEditPhaseModal);
+  const deletePhase = useWorkspaceStore((s) => s.deletePhase);
   const setCanvasMode = useWorkspaceStore((s) => s.setCanvasMode);
   const toggleCanvasMode = useWorkspaceStore((s) => s.toggleCanvasMode);
   const toggleHostSteps = useWorkspaceStore((s) => s.toggleHostSteps);
@@ -246,6 +283,7 @@ function WorkflowCanvasInner() {
   );
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasStageRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exitTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const prevExpandedRef = useRef<string[]>([]);
@@ -461,13 +499,75 @@ function WorkflowCanvasInner() {
     };
   }, [ctxMenu]);
 
+  const phases = useMemo(
+    () => snapshot?.config.phases ?? [],
+    [snapshot?.config.phases]
+  );
+  const hasPhases = phases.length > 0;
+  const overviewNodeId = snapshot?.config.overviewNodeId ?? null;
+  const activePhase = useMemo(
+    () =>
+      hasPhases && activePhaseId
+        ? phases.find((p) => p.id === activePhaseId) ?? null
+        : null,
+    [activePhaseId, hasPhases, phases]
+  );
+  const isOverviewLayer = hasPhases && !activePhase;
+  const isPhaseLayer = hasPhases && Boolean(activePhase);
+  const overviewMeta = useMemo(
+    () =>
+      overviewNodeId && snapshot
+        ? snapshot.nodes.find((n) => n.id === overviewNodeId) ?? null
+        : null,
+    [overviewNodeId, snapshot]
+  );
+  const hasOverviewDoc = Boolean(overviewMeta && nodeHasDisplayableInfo(overviewMeta));
+
+  const handleOpenOverviewDoc = useCallback(() => {
+    if (!overviewNodeId) return;
+    void selectNode(overviewNodeId, false, true);
+  }, [overviewNodeId, selectNode]);
+
+  // L1 分期层按 Esc 返回 L0 项目总览（无弹窗/抽屉/编辑输入焦点时触发）
+  useEffect(() => {
+    if (!isPhaseLayer) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (ctxMenu || nodeDrawerOpen || stageExpanded) return;
+      if (useSettingsStore.getState().settingsModalOpen) return;
+      const ws = useWorkspaceStore.getState();
+      if (ws.nodeModal.open || ws.mergeModal.open || ws.phaseModal.open) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      exitPhaseToOverview();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [ctxMenu, exitPhaseToOverview, isPhaseLayer, nodeDrawerOpen, stageExpanded]);
+
   const visibleMetaNodes = useMemo(() => {
     if (!snapshot) return [];
     return snapshot.nodes.filter((n) => {
       if (!showFalsified && n.status === "FALSIFIED") return false;
+      if (isPhaseLayer && activePhase) {
+        if (overviewNodeId && n.id === overviewNodeId) return false;
+        return n.phaseId === activePhase.id;
+      }
+      if (hasPhases && overviewNodeId && n.id === overviewNodeId) {
+        return false;
+      }
       return true;
     });
-  }, [snapshot, showFalsified]);
+  }, [activePhase, hasPhases, isPhaseLayer, overviewNodeId, showFalsified, snapshot]);
 
   const nodeById = useMemo(() => {
     const map = new Map<string, WorkflowNodeMeta>();
@@ -476,8 +576,11 @@ function WorkflowCanvasInner() {
   }, [visibleMetaNodes]);
 
   const hierarchy = useMemo(
-    () => analyzeTreeHierarchy(visibleMetaNodes),
-    [visibleMetaNodes]
+    () =>
+      analyzeTreeHierarchy(visibleMetaNodes, {
+        foldFromDepth: isPhaseLayer ? 1 : 2,
+      }),
+    [isPhaseLayer, visibleMetaNodes]
   );
 
   const frameworkMetaNodes = useMemo(
@@ -492,11 +595,24 @@ function WorkflowCanvasInner() {
 
   const frameworkBasePositions = useMemo(() => {
     const map: Record<string, { x: number; y: number }> = {};
+    if (isPhaseLayer) {
+      // L1 分期视图按分期内最长路径重新计算基准坐标，保证首个节点精准居中在顶起点
+      const phaseComputed = computeGraphLayout(
+        visibleMetaNodes,
+        layout,
+        true,
+        { foldFromDepth: 1 }
+      );
+      for (const meta of frameworkMetaNodes) {
+        map[meta.id] = phaseComputed.positions[meta.id] ?? { x: 0, y: 0 };
+      }
+      return map;
+    }
     for (const meta of frameworkMetaNodes) {
       map[meta.id] = layout.nodes[meta.id]?.position ?? { x: 0, y: 0 };
     }
     return map;
-  }, [frameworkMetaNodes, layout.nodes]);
+  }, [frameworkMetaNodes, isPhaseLayer, layout, visibleMetaNodes]);
 
   const activeHostIds = useMemo(
     () => Array.from(new Set([...expandedStepHostIds, ...exitingHosts])),
@@ -659,7 +775,120 @@ function WorkflowCanvasInner() {
     [unmergeNodes]
   );
 
-  const computedFlowNodes = useMemo<WorkflowFlowNode[]>(() => {
+  const computedFlowNodes = useMemo<AnyFlowNode[]>(() => {
+    if (isOverviewLayer && snapshot) {
+      const ov = computeOverviewLayout(phases);
+      const nonOverviewNodes = snapshot.nodes.filter(
+        (n) => !overviewNodeId || n.id !== overviewNodeId
+      );
+      const heroNode: ProjectHeroFlowNode = {
+        id: "__hero__",
+        type: "projectHero",
+        position: ov.heroPosition,
+        draggable: false,
+        selectable: false,
+        data: {
+          name: snapshot.config.name,
+          goal: snapshot.config.goal,
+          hasOverviewDoc,
+          editable: isEditMode,
+          stats: {
+            phaseCount: phases.length,
+            nodeCount: nonOverviewNodes.length,
+            doneCount: nonOverviewNodes.filter((n) => n.status === "DONE").length,
+            inProgressCount: nonOverviewNodes.filter(
+              (n) => n.status === "IN_PROGRESS"
+            ).length,
+            blockedCount: nonOverviewNodes.filter((n) => n.status === "BLOCKED")
+              .length,
+            planningCount: nonOverviewNodes.filter(
+              (n) => n.status === "PLANNING"
+            ).length,
+          },
+          onOpenOverview: hasOverviewDoc ? handleOpenOverviewDoc : undefined,
+          onCreatePhase: () => openCreatePhaseModal(),
+        },
+      };
+
+      const phaseNodes: PhaseContainerFlowNode[] = phases.map((phase) => {
+        const members = nonOverviewNodes.filter((n) => n.phaseId === phase.id);
+        const pHierarchy = analyzeTreeHierarchy(members, { foldFromDepth: 1 });
+        const fwList = members.filter((n) =>
+          pHierarchy.frameworkNodeIds.has(n.id)
+        );
+        const fwComputed = computeGraphLayout(
+          members,
+          { nodes: {} },
+          true,
+          { foldFromDepth: 1 }
+        );
+        const sortedFw = fwList.slice().sort((a, b) => {
+          const ay = fwComputed.positions[a.id]?.y ?? 0;
+          const by = fwComputed.positions[b.id]?.y ?? 0;
+          if (ay !== by) return ay - by;
+          const ax = fwComputed.positions[a.id]?.x ?? 0;
+          const bx = fwComputed.positions[b.id]?.x ?? 0;
+          return ax - bx;
+        });
+
+        const previewItems: PhasePreviewItem[] = sortedFw
+          .slice(0, 4)
+          .map((item) => ({
+            id: item.id,
+            title: item.title,
+            status: item.status,
+            stepCount: pHierarchy.stepSummaryByHost[item.id]?.total ?? 0,
+          }));
+
+        return {
+          id: `phase:${phase.id}`,
+          type: "phaseContainer",
+          position: ov.phasePositions[phase.id] ?? { x: 0, y: 260 },
+          draggable: false,
+          selectable: false,
+          data: {
+            phase,
+            totalNodes: members.length,
+            doneNodes: members.filter((n) => n.status === "DONE").length,
+            frameworkCount: fwList.length,
+            previewItems,
+            onEnterPhase: enterPhase,
+            onEditPhase: openEditPhaseModal,
+            onDeletePhase: (phaseId) => {
+              void deletePhase(phaseId, null);
+            },
+            onAddNextPhase: (phaseId) => {
+              openCreatePhaseModal([phaseId]);
+            },
+            onAddParallelPhase: (phaseId) => {
+              const target = phases.find((p) => p.id === phaseId);
+              openCreatePhaseModal(target?.upstreamPhaseIds ?? []);
+            },
+          },
+        };
+      });
+
+      const nextNum =
+        phases.reduce((max, p) => Math.max(max, p.order || 0), 0) + 1;
+      const ghostNode: AddPhaseGhostFlowNode = {
+        id: "__add_phase_ghost__",
+        type: "addPhaseGhost",
+        position: ov.ghostPosition,
+        draggable: false,
+        selectable: false,
+        data: {
+          nextCode: `PHASE ${String(nextNum).padStart(2, "0")}`,
+          onCreatePhase: () => {
+            openCreatePhaseModal(
+              ov.ghostSourceIds.filter((id) => id !== "__hero__")
+            );
+          },
+        },
+      };
+
+      return [heroNode, ...phaseNodes, ghostNode];
+    }
+
     const fwFlowNodes: WorkflowFlowNode[] = frameworkMetaNodes.map((meta) => {
       const basePos = frameworkBasePositions[meta.id] ?? { x: 0, y: 0 };
       const shiftX = overlay.frameworkShifts[meta.id] ?? 0;
@@ -690,6 +919,12 @@ function WorkflowCanvasInner() {
           onOpenDetails: handleOpenNodeDetails,
           onRenameTitle: renameNodeTitle,
           onConsumeAutoRename: clearInlineRenameRequest,
+          onQuickAddBelow: (m) => {
+            openCreateNodeModal(null, isPhaseLayer ? activePhaseId : null, [m.id]);
+          },
+          onQuickAddRight: (m) => {
+            openCreateNodeModal(m.id, isPhaseLayer ? activePhaseId : null, [m.id]);
+          },
         },
       };
     });
@@ -742,6 +977,13 @@ function WorkflowCanvasInner() {
           onToggleNestedSteps: nestedCount > 0 ? toggleNestedSteps : undefined,
           onRenameTitle: renameNodeTitle,
           onConsumeAutoRename: clearInlineRenameRequest,
+          onQuickAddBelow: (m) => {
+            openCreateNodeModal(
+              sLayout.hostId,
+              isPhaseLayer ? activePhaseId : null,
+              [m.id]
+            );
+          },
         },
       });
     }
@@ -749,43 +991,109 @@ function WorkflowCanvasInner() {
     return [...fwFlowNodes, ...stepFlowNodes];
   }, [
     clearInlineRenameRequest,
+    deletePhase,
     dropHint,
+    enterPhase,
     exitingHostSet,
     expandedHostSet,
     expandedNestedStepIds,
     frameworkBasePositions,
     frameworkMetaNodes,
     handleOpenNodeDetails,
+    handleOpenOverviewDoc,
     handleToggleHostSteps,
     handleUnmergeSingle,
+    hasOverviewDoc,
     hierarchy.depthMap,
     hierarchy.nestedStepCountByStep,
     hierarchy.stepSummaryByHost,
     inlineRenameNodeId,
     isEditMode,
+    isOverviewLayer,
     matchesFilter,
     multiSelectedIds,
     nodeById,
+    openCreateNodeModal,
+    openCreatePhaseModal,
+    openEditPhaseModal,
+    activePhaseId,
+    isPhaseLayer,
     overlay.frameworkShifts,
     overlay.stepLayouts,
+    overviewNodeId,
+    phases,
     renameNodeTitle,
     selectedNodeId,
+    snapshot,
     toggleNestedSteps,
   ]);
 
-  const computedEdges = useMemo(
-    () =>
-      buildCombinedEdges(
-        frameworkMetaNodes,
-        hierarchy,
-        overlay.stepLayouts,
-        exitingHostSet,
-        nodeById
-      ),
-    [exitingHostSet, frameworkMetaNodes, hierarchy, nodeById, overlay.stepLayouts]
-  );
+  const computedEdges = useMemo(() => {
+    if (isOverviewLayer) {
+      const ov = computeOverviewLayout(phases);
+      const phaseById = new Map(phases.map((p) => [p.id, p]));
+      const phaseEdges = ov.edges.map((e) => {
+        const targetPhase = phaseById.get(e.target);
+        const statusHex =
+          NODE_STATUS_META[targetPhase?.status ?? "PLANNING"]?.hex ?? "#6b93ff";
+        const isActive = targetPhase?.status === "IN_PROGRESS";
+        return {
+          id: `ov:${e.source}->${e.target}`,
+          source: e.fromHero ? "__hero__" : `phase:${e.source}`,
+          target: `phase:${e.target}`,
+          sourceHandle: "bottom",
+          targetHandle: "top",
+          type: "smoothstep",
+          animated: isActive,
+          style: {
+            stroke: e.fromHero ? "var(--prism-accent)" : statusHex,
+            strokeWidth: e.fromHero ? 2.2 : 2,
+            opacity: 0.9,
+          },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: statusHex,
+            width: 15,
+            height: 15,
+          },
+        } as Edge;
+      });
 
-  const [nodes, setNodes, onNodesChange] = useNodesState<WorkflowFlowNode>(
+      const ghostEdges: Edge[] = ov.ghostSourceIds.map((srcId) => ({
+        id: `ov:ghost:${srcId}`,
+        source: srcId === "__hero__" ? "__hero__" : `phase:${srcId}`,
+        target: "__add_phase_ghost__",
+        sourceHandle: "bottom",
+        targetHandle: "top",
+        type: "smoothstep",
+        style: {
+          stroke: "var(--prism-border-strong)",
+          strokeWidth: 1.5,
+          strokeDasharray: "5 5",
+          opacity: 0.72,
+        },
+      }));
+
+      return [...phaseEdges, ...ghostEdges];
+    }
+    return buildCombinedEdges(
+      frameworkMetaNodes,
+      hierarchy,
+      overlay.stepLayouts,
+      exitingHostSet,
+      nodeById
+    );
+  }, [
+    exitingHostSet,
+    frameworkMetaNodes,
+    hierarchy,
+    isOverviewLayer,
+    nodeById,
+    overlay.stepLayouts,
+    phases,
+  ]);
+
+  const [nodes, setNodes, onNodesChange] = useNodesState<AnyFlowNode>(
     computedFlowNodes
   );
   const [edges, setEdges, onEdgesChange] = useEdgesState(computedEdges);
@@ -802,10 +1110,27 @@ function WorkflowCanvasInner() {
   useEffect(() => {
     if (!snapshot?.rootPath) return;
     const timer = setTimeout(() => {
-      void fitView({ padding: 0.14, duration: 300 });
+      void fitView({ padding: 0.16, duration: 300 });
     }, 80);
     return () => clearTimeout(timer);
   }, [snapshot?.rootPath, fitView]);
+
+  // 两层视图下钻/返回 240Hz 物理弹簧过渡与自动居中
+  useEffect(() => {
+    if (layerTransitionNonce === 0) return;
+    if (layerTransitionKind === "in") {
+      animateLayerDrillIn(canvasStageRef.current);
+    } else if (layerTransitionKind === "out") {
+      animateLayerDrillOut(canvasStageRef.current);
+    }
+    const timer = window.setTimeout(() => {
+      void fitView({
+        padding: isPhaseLayer ? 0.22 : 0.18,
+        duration: 280,
+      });
+    }, 45);
+    return () => window.clearTimeout(timer);
+  }, [fitView, isPhaseLayer, layerTransitionKind, layerTransitionNonce]);
 
   // 响应右侧待办 @node_id 或新建节点的定位请求（兼容定位收起步骤，避开左侧抽屉与左上图例）
   useEffect(() => {
@@ -866,9 +1191,16 @@ function WorkflowCanvasInner() {
   // 单击卡片交互（严格兑现 A1）：
   // - 含步骤的框架节点：在画布右侧弹出/收起步骤节点（不弹左侧详情遮挡画布）
   // - 不含步骤的框架节点或步骤卡片：滑出左侧详情抽屉（不收起已展开的右侧步骤）
-  const handleNodeClick: NodeMouseHandler<WorkflowFlowNode> = useCallback(
+  const handleNodeClick: NodeMouseHandler<AnyFlowNode> = useCallback(
     (event, node) => {
       setCtxMenu(null);
+      if (
+        node.type === "projectHero" ||
+        node.type === "phaseContainer" ||
+        node.type === "addPhaseGhost"
+      ) {
+        return;
+      }
       if (isEditMode && (event.ctrlKey || event.metaKey || selectBoxMode)) {
         return;
       }
@@ -888,8 +1220,15 @@ function WorkflowCanvasInner() {
   );
 
   // 双击任意卡片直接打开左侧详情抽屉
-  const handleNodeDoubleClick: NodeMouseHandler<WorkflowFlowNode> = useCallback(
+  const handleNodeDoubleClick: NodeMouseHandler<AnyFlowNode> = useCallback(
     (_, node) => {
+      if (
+        node.type === "projectHero" ||
+        node.type === "phaseContainer" ||
+        node.type === "addPhaseGhost"
+      ) {
+        return;
+      }
       setCtxMenu(null);
       handleOpenNodeDetails(node.id);
     },
@@ -1009,9 +1348,9 @@ function WorkflowCanvasInner() {
     ]
   );
 
-  const handleNodeDragStart: OnNodeDrag<WorkflowFlowNode> = useCallback(
+  const handleNodeDragStart: OnNodeDrag<AnyFlowNode> = useCallback(
     (_event, node) => {
-      if (!isEditMode) return;
+      if (!isEditMode || node.type !== "workflowNode") return;
       const shiftX = overlay.frameworkShifts[node.id] ?? 0;
       dragStartBasePosRef.current[node.id] = {
         x: Math.round(node.position.x - shiftX),
@@ -1021,19 +1360,20 @@ function WorkflowCanvasInner() {
     [isEditMode, overlay.frameworkShifts]
   );
 
-  const handleNodeDrag: OnNodeDrag<WorkflowFlowNode> = useCallback(
+  const handleNodeDrag: OnNodeDrag<AnyFlowNode> = useCallback(
     (_event, node) => {
-      if (!isEditMode) return;
-      setDropHint(findOverlapAction(node));
+      if (!isEditMode || node.type !== "workflowNode") return;
+      setDropHint(findOverlapAction(node as WorkflowFlowNode));
     },
     [findOverlapAction, isEditMode]
   );
 
-  const handleNodeDragStop: OnNodeDrag<WorkflowFlowNode> = useCallback(
+  const handleNodeDragStop: OnNodeDrag<AnyFlowNode> = useCallback(
     (_event, node) => {
-      if (!isEditMode) return;
-      const data = node.data as WorkflowNodeData;
-      const hit = findOverlapAction(node);
+      if (!isEditMode || node.type !== "workflowNode") return;
+      const wfNode = node as WorkflowFlowNode;
+      const data = wfNode.data;
+      const hit = findOverlapAction(wfNode);
       setDropHint(null);
 
       if (data.role === "step") {
@@ -1175,9 +1515,10 @@ function WorkflowCanvasInner() {
     ]
   );
 
-  const handleNodeContextMenu: NodeMouseHandler<WorkflowFlowNode> = useCallback(
+  const handleNodeContextMenu: NodeMouseHandler<AnyFlowNode> = useCallback(
     (event, node) => {
       event.preventDefault();
+      if (node.type !== "workflowNode") return;
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect) return;
       setConfirmDeleteId(null);
@@ -1262,77 +1603,209 @@ function WorkflowCanvasInner() {
         } as CSSProperties
       }
     >
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onNodeClick={handleNodeClick}
-        onNodeDoubleClick={handleNodeDoubleClick}
-        onPaneClick={handlePaneClick}
-        onNodeDragStart={handleNodeDragStart}
-        onNodeDrag={handleNodeDrag}
-        onNodeDragStop={handleNodeDragStop}
-        onSelectionChange={handleSelectionChange}
-        onPaneContextMenu={handlePaneContextMenu}
-        onNodeContextMenu={handleNodeContextMenu}
-        onMoveEnd={(_evt, vp) =>
-          updateViewport({
-            x: Math.round(vp.x),
-            y: Math.round(vp.y),
-            zoom: Number(vp.zoom.toFixed(3)),
-          })
-        }
-        zoomOnScroll={false}
-        panOnScroll={false}
-        zoomOnPinch={false}
-        zoomOnDoubleClick={false}
-        preventScrolling={true}
-        nodesDraggable={isEditMode}
-        nodesConnectable={false}
-        panOnDrag={isEditMode ? !selectBoxMode : true}
-        selectionOnDrag={isEditMode && selectBoxMode}
-        selectionKeyCode={isEditMode ? "Shift" : null}
-        selectionMode={SelectionMode.Partial}
-        multiSelectionKeyCode={isEditMode ? ["Control", "Meta", "Shift"] : null}
-        fitView
-        fitViewOptions={{ padding: 0.14 }}
-        minZoom={0.2}
-        maxZoom={2.5}
-        proOptions={{ hideAttribution: true }}
-      >
-        <Background
-          variant={BackgroundVariant.Dots}
-          gap={22}
-          size={1.25}
-          color={dotColor}
-        />
-        <Controls position="bottom-left" showInteractive={false} />
-        <MiniMap
-          position="bottom-right"
-          pannable
-          zoomable
-          maskColor={
-            isDark ? "rgba(9, 9, 11, 0.72)" : "rgba(232, 238, 246, 0.65)"
+      <div ref={canvasStageRef} className="h-full w-full">
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onNodeClick={handleNodeClick}
+          onNodeDoubleClick={handleNodeDoubleClick}
+          onPaneClick={handlePaneClick}
+          onNodeDragStart={handleNodeDragStart}
+          onNodeDrag={handleNodeDrag}
+          onNodeDragStop={handleNodeDragStop}
+          onSelectionChange={handleSelectionChange}
+          onPaneContextMenu={handlePaneContextMenu}
+          onNodeContextMenu={handleNodeContextMenu}
+          onMoveEnd={(_evt, vp) =>
+            updateViewport({
+              x: Math.round(vp.x),
+              y: Math.round(vp.y),
+              zoom: Number(vp.zoom.toFixed(3)),
+            })
           }
-          nodeColor={(node) => {
-            const data = node.data as WorkflowNodeData | undefined;
-            // 缩略图仅渲染大框架树结构，隐藏临时弹出的步骤节点
-            if (!data?.meta || data.role === "step") return "transparent";
-            return NODE_STATUS_META[data.meta.status]?.hex ?? "#7a8396";
-          }}
-        />
-      </ReactFlow>
+          zoomOnScroll={false}
+          panOnScroll={false}
+          zoomOnPinch={false}
+          zoomOnDoubleClick={false}
+          preventScrolling={true}
+          nodesDraggable={isEditMode && !isOverviewLayer}
+          nodesConnectable={false}
+          panOnDrag={isEditMode && !isOverviewLayer ? !selectBoxMode : true}
+          selectionOnDrag={isEditMode && !isOverviewLayer && selectBoxMode}
+          selectionKeyCode={isEditMode && !isOverviewLayer ? "Shift" : null}
+          selectionMode={SelectionMode.Partial}
+          multiSelectionKeyCode={
+            isEditMode && !isOverviewLayer ? ["Control", "Meta", "Shift"] : null
+          }
+          fitView
+          fitViewOptions={{ padding: 0.16 }}
+          minZoom={0.2}
+          maxZoom={2.5}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background
+            variant={BackgroundVariant.Dots}
+            gap={22}
+            size={1.25}
+            color={dotColor}
+          />
+          <Controls position="bottom-left" showInteractive={false} />
+          <MiniMap
+            position="bottom-right"
+            pannable
+            zoomable
+            maskColor={
+              isDark ? "rgba(9, 9, 11, 0.72)" : "rgba(232, 238, 246, 0.65)"
+            }
+            nodeColor={(node) => {
+              if (node.type === "addPhaseGhost") return "transparent";
+              if (node.type === "projectHero") return "#6b93ff";
+              if (node.type === "phaseContainer") {
+                const pd = node.data as { phase: { status: NodeStatus } };
+                return NODE_STATUS_META[pd.phase.status]?.hex ?? "#6b93ff";
+              }
+              const data = node.data as WorkflowNodeData | undefined;
+              // 缩略图仅渲染大框架树结构，隐藏临时弹出的步骤节点
+              if (!data?.meta || data.role === "step") return "transparent";
+              return NODE_STATUS_META[data.meta.status]?.hex ?? "#7a8396";
+            }}
+          />
+        </ReactFlow>
+      </div>
 
-      {/* 左上角：画布「浏览 / 编辑」双态切换胶囊 + 快捷新建 + 图例（随左侧抽屉平滑右移让位） */}
+      {/* L1 分期层置顶紧凑主题标题栏 */}
+      {isPhaseLayer && activePhase && snapshot && (
+        <PhaseBreadcrumbBar
+          projectName={snapshot.config.name}
+          phases={phases}
+          activePhase={activePhase}
+          hasOverviewDoc={hasOverviewDoc}
+          drawerOffset={drawerOffset}
+          onBackOverview={exitPhaseToOverview}
+          onSelectPhase={enterPhase}
+          onCreatePhase={() => openCreatePhaseModal()}
+          onCreateNode={() => openCreateNodeModal(null, activePhase.id)}
+          onOpenOverview={hasOverviewDoc ? handleOpenOverviewDoc : undefined}
+        />
+      )}
+
+      {/* L1 空阶段引导卡片（例如刚创建的「二期 · Agent 开发」） */}
+      {isPhaseLayer && activePhase && visibleMetaNodes.length === 0 && (
+        <div
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6"
+          style={{ paddingTop: "56px" }}
+        >
+          <div
+            className="prism-glass-popover pointer-events-auto flex max-w-md flex-col items-center gap-3 rounded-2xl border border-dashed px-7 py-6 text-center"
+            style={{
+              borderColor: "var(--prism-accent-border)",
+              boxShadow: "var(--prism-specular), var(--prism-shadow-popover)",
+            }}
+          >
+            <span
+              className="font-mono-heading rounded-md border px-2 py-0.5 text-[10px] font-bold tracking-wider"
+              style={{
+                borderColor: "var(--prism-accent-border)",
+                backgroundColor: "var(--prism-accent-soft)",
+                color: "var(--prism-accent-text)",
+              }}
+            >
+              {activePhase.code}
+            </span>
+            <h2
+              className="m-0 text-base font-semibold"
+              style={{ color: "var(--prism-text-primary)" }}
+            >
+              {activePhase.title}
+            </h2>
+            <p
+              className="m-0 text-xs leading-relaxed"
+              style={{ color: "var(--prism-text-muted)" }}
+            >
+              {activePhase.summary.trim() ||
+                "该阶段当前为空。点击下方按钮即可手动新增本阶段的第一个推演节点，后续所有步骤都会独立收敛在本阶段大框内。"}
+            </p>
+            <div className="mt-1 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openCreateNodeModal(null, activePhase.id)}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-opacity hover:opacity-92"
+                style={{
+                  backgroundColor: "var(--prism-accent)",
+                  color: "var(--prism-accent-fg)",
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>新建本阶段首个节点</span>
+              </button>
+              <button
+                type="button"
+                onClick={exitPhaseToOverview}
+                className="h-8 cursor-pointer rounded-lg border px-3 text-xs transition-colors hover:opacity-90"
+                style={{
+                  borderColor: "var(--prism-border-default)",
+                  backgroundColor: "var(--prism-bg-card)",
+                  color: "var(--prism-text-secondary)",
+                }}
+              >
+                返回项目总览
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 左上角：L0 总览层显示项目阶段概览 + 新建阶段；L1/无分期显示浏览/编辑双态胶囊 */}
       <div
-        className="absolute left-3 top-3 z-10 flex items-center gap-2"
+        className="absolute left-3 z-10 flex items-center gap-2"
         style={{
+          top: isPhaseLayer ? "64px" : "12px",
           transform: `translate3d(${drawerOffset}px, 0, 0)`,
           transition: "transform 320ms var(--prism-spring-snappy)",
         }}
       >
+        {isOverviewLayer ? (
+          <>
+            <div
+              className="prism-glass-bar inline-flex h-[30px] items-center gap-2 rounded-lg border px-3 text-[11px]"
+              style={{
+                borderColor: "var(--prism-border-default)",
+                color: "var(--prism-text-secondary)",
+                boxShadow: "var(--prism-specular)",
+              }}
+            >
+              <Layers
+                className="h-3.5 w-3.5"
+                style={{ color: "var(--prism-accent)" }}
+                aria-hidden="true"
+              />
+              <span className="font-medium">项目总览</span>
+              <span
+                className="font-mono-heading"
+                style={{ color: "var(--prism-text-muted)" }}
+              >
+                · {phases.length} 个阶段 · 点击大框进入下层推演
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => openCreatePhaseModal()}
+              title="自定义新增三期、四期等阶段大框"
+              className="inline-flex h-[30px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-92"
+              style={{
+                backgroundColor: "var(--prism-accent)",
+                color: "var(--prism-accent-fg)",
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>新建阶段</span>
+            </button>
+          </>
+        ) : (
+          <>
         <div
           ref={modeGroupRef}
           role="group"
@@ -1449,6 +1922,8 @@ function WorkflowCanvasInner() {
             {frameworkMetaNodes.length} 框架 · {foldedStepTotal} 收起步骤
           </span>
         </div>
+          </>
+        )}
       </div>
 
       {/* 多选合并浮动胶囊条（仅编辑模式） */}
@@ -1632,7 +2107,25 @@ function WorkflowCanvasInner() {
         >
           {ctxMenu.kind === "pane" ? (
             <>
-              {isEditMode ? (
+              {isOverviewLayer ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCtxMenu(null);
+                    openCreatePhaseModal();
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--prism-bg-hover)]"
+                  style={{ color: "var(--prism-text-primary)" }}
+                >
+                  <Plus
+                    className="h-3.5 w-3.5"
+                    style={{ color: "var(--prism-accent)" }}
+                    aria-hidden="true"
+                  />
+                  <span>新建阶段大框</span>
+                </button>
+              ) : isEditMode ? (
                 <>
                   <button
                     type="button"

@@ -1,0 +1,18 @@
+id: node_p2_02_multiproject
+title: "多项目管理与空白工作区一键创建"
+status: IN_PROGRESS
+parentId: null
+phaseId: phase_2
+upstreamIds:
+  - node_p2_01_phases
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "点击左上角 LoomTree Logo 弹出项目管理面板，支持列表切换、导入已有目录、新建空白项目与仅移出不删文件。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 架构设计与说明
+    updatedAt: "2026-12-26T02:00:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T02:00:00+08:00"
+updatedAt: "2026-12-26T02:00:00+08:00"

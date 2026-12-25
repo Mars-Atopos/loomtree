@@ -464,6 +464,17 @@ export function spawnOpticalRipple(
   const x = clientX - rect.left;
   const y = clientY - rect.top;
 
+  // 使用独立内层裁切容器承载涟漪，绝不改动 hostEl.style.overflow，
+  // 避免连续快速点击时重入竞态把卡片锁死在 overflow: hidden 裁切边缘按钮。
+  const mask = document.createElement("span");
+  mask.setAttribute("aria-hidden", "true");
+  mask.style.position = "absolute";
+  mask.style.inset = "0";
+  mask.style.overflow = "hidden";
+  mask.style.pointerEvents = "none";
+  mask.style.borderRadius = "inherit";
+  mask.style.zIndex = "25";
+
   const ripple = document.createElement("span");
   ripple.setAttribute("aria-hidden", "true");
   ripple.style.position = "absolute";
@@ -473,15 +484,13 @@ export function spawnOpticalRipple(
   ripple.style.height = `${size}px`;
   ripple.style.borderRadius = "9999px";
   ripple.style.pointerEvents = "none";
-  ripple.style.zIndex = "30";
   ripple.style.background =
     "radial-gradient(circle, var(--prism-accent-soft) 0%, transparent 68%)";
 
   const prevPos = window.getComputedStyle(hostEl).position;
-  const prevOverflow = hostEl.style.overflow;
   if (prevPos === "static") hostEl.style.position = "relative";
-  hostEl.style.overflow = "hidden";
-  hostEl.appendChild(ripple);
+  mask.appendChild(ripple);
+  hostEl.appendChild(mask);
 
   const anim = springAnimate(
     ripple,
@@ -493,12 +502,37 @@ export function spawnOpticalRipple(
   );
 
   const cleanup = () => {
-    ripple.remove();
-    hostEl.style.overflow = prevOverflow;
+    mask.remove();
   };
   if (anim) {
     anim.finished.catch(() => {}).finally(cleanup);
   } else {
     cleanup();
   }
+}
+
+/** 分期两层视图：下钻进入 L1 分期实操层（240Hz 物理弹簧缩放淡入） */
+export function animateLayerDrillIn(el: Element | null | undefined): Animation | null {
+  if (!el || resolveEffectiveMotionTier() === "off") return null;
+  return springAnimate(
+    el,
+    [
+      { opacity: 0.15, transform: "translate3d(0, 14px, 0) scale(0.955)" },
+      { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+    ],
+    { preset: "snappy", durationMs: 260, slot: "layer-drill" }
+  );
+}
+
+/** 分期两层视图：从 L1 返回 L0 项目总览层（轻快缩回过渡） */
+export function animateLayerDrillOut(el: Element | null | undefined): Animation | null {
+  if (!el || resolveEffectiveMotionTier() === "off") return null;
+  return springAnimate(
+    el,
+    [
+      { opacity: 0.2, transform: "translate3d(0, -8px, 0) scale(1.03)" },
+      { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+    ],
+    { preset: "snappy", durationMs: 220, slot: "layer-drill" }
+  );
 }

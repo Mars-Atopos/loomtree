@@ -16,11 +16,32 @@ export interface ArtifactRef {
   updatedAt: string;
 }
 
+export interface WorkspacePhase {
+  id: string;
+  code: string;
+  title: string;
+  summary: string;
+  status: NodeStatus;
+  order: number;
+  upstreamPhaseIds: string[];
+}
+
+export interface UpsertPhaseInput {
+  id?: string | null;
+  code?: string | null;
+  title: string;
+  summary: string;
+  status: NodeStatus;
+  order?: number | null;
+  upstreamPhaseIds: string[];
+}
+
 export interface WorkflowNodeMeta {
   id: string;
   title: string;
   status: NodeStatus;
   parentId: string | null;
+  phaseId?: string | null;
   upstreamIds: string[];
   isMergedGroup: boolean;
   mergedChildIds: string[];
@@ -60,6 +81,8 @@ export interface WorkspaceConfig {
   name: string;
   goal: string;
   globalAnchor: string;
+  phases?: WorkspacePhase[];
+  overviewNodeId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -102,6 +125,7 @@ export interface CreateNodeInput {
   title: string;
   status: NodeStatus;
   parentId: string | null;
+  phaseId?: string | null;
   upstreamIds: string[];
   distilledSummary: string;
   blockerReason?: string | null;
@@ -114,6 +138,7 @@ export interface UpdateNodeInput {
   title: string;
   status: NodeStatus;
   parentId: string | null;
+  phaseId?: string | null;
   upstreamIds: string[];
   distilledSummary: string;
   blockerReason?: string | null;
@@ -304,6 +329,40 @@ export interface TrashSummary {
   trashDir: string;
   entryCount: number;
   totalBytes: number;
+}
+
+export interface SavedProjectSummary {
+  path: string;
+  name: string;
+  goal: string;
+  exists: boolean;
+  hasWorkspaceJson: boolean;
+  phaseCount: number;
+  nodeCount: number;
+  doneNodeCount: number;
+  pendingSyncCount: number;
+  boundProjectSessionTitle?: string;
+  boundBotSessionTitle?: string;
+  boundBotTarget?: string;
+  lastSyncedAt?: string;
+  lastOpenedAt: string;
+  isCurrent: boolean;
+}
+
+export interface CreateWorkspaceInput {
+  targetDir: string;
+  name: string;
+  goal: string;
+  globalAnchor: string;
+  firstPhaseTitle?: string | null;
+}
+
+export interface LocalOrcaBotInfo {
+  id: string;
+  name: string;
+  agent: string;
+  paused: boolean;
+  chatCount: number;
 }
 
 export function normalizeNodeStatus(raw: string): NodeStatus {

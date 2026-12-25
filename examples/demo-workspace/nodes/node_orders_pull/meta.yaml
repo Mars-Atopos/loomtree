@@ -2,6 +2,7 @@ id: node_orders_pull
 title: 拉取供应链履约底表与主键校验
 status: DONE
 parentId: node_root_001
+phaseId: phase_1
 upstreamIds: []
 isMergedGroup: false
 mergedChildIds: []

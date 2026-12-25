@@ -2,6 +2,7 @@ id: node_sql_reconcile
 title: 双表联调与跨境汇率折算 SQL
 status: IN_PROGRESS
 parentId: node_root_001
+phaseId: phase_1
 upstreamIds:
   - node_orders_pull
   - node_finance_rules

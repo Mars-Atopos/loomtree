@@ -6,10 +6,10 @@ use fs_watcher::WorkspaceWatcherManager;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 use workspace_io::{
-    ArtifactContent, CreateNodeInput, MergeNodesInput, MergeNodesResult, ReparentNodeInput,
-    ReparentNodeResult, SyncPushResult, TrashSummary, UnmergeNodesInput, UpdateNodeInput,
-    WorkflowNodeMeta, WorkspaceConfig, WorkspaceLayoutState, WorkspaceSnapshot,
-    WorkspaceSyncStatus,
+    ArtifactContent, CreateNodeInput, CreateWorkspaceInput, LocalOrcaBotInfo, MergeNodesInput,
+    MergeNodesResult, ReparentNodeInput, ReparentNodeResult, SavedProjectSummary, SyncPushResult,
+    TrashSummary, UnmergeNodesInput, UpdateNodeInput, UpsertPhaseInput, WorkflowNodeMeta,
+    WorkspaceConfig, WorkspaceLayoutState, WorkspaceSnapshot, WorkspaceSyncStatus,
 };
 
 fn app_settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -44,6 +44,49 @@ fn get_default_workspace(app: AppHandle) -> Option<String> {
 fn set_last_workspace(app: AppHandle, root_path: String) -> Result<(), String> {
     let state_file = app_state_file_path(&app)?;
     workspace_io::save_last_workspace_path(&state_file, &root_path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_saved_projects(
+    app: AppHandle,
+    current_workspace_path: Option<String>,
+) -> Result<Vec<SavedProjectSummary>, String> {
+    let state_file = app_state_file_path(&app)?;
+    Ok(workspace_io::list_saved_projects(
+        &state_file,
+        current_workspace_path.as_deref(),
+    ))
+}
+
+#[tauri::command]
+fn register_saved_project(
+    app: AppHandle,
+    root_path: String,
+) -> Result<Vec<SavedProjectSummary>, String> {
+    let state_file = app_state_file_path(&app)?;
+    workspace_io::register_saved_project(&state_file, &root_path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_saved_project(
+    app: AppHandle,
+    root_path: String,
+    current_workspace_path: Option<String>,
+) -> Result<Vec<SavedProjectSummary>, String> {
+    let state_file = app_state_file_path(&app)?;
+    workspace_io::remove_saved_project(&state_file, &root_path, current_workspace_path.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_new_workspace(app: AppHandle, input: CreateWorkspaceInput) -> Result<String, String> {
+    let state_file = app_state_file_path(&app)?;
+    workspace_io::create_new_workspace(&state_file, input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_local_orca_bots(custom_orca_cli: Option<String>) -> Vec<LocalOrcaBotInfo> {
+    workspace_io::list_local_orca_bots(custom_orca_cli.as_deref())
 }
 
 #[tauri::command]
@@ -115,6 +158,50 @@ fn update_workspace_config(
         "workspace.config.update",
         "workspace.json",
         &format!("更新项目「{name}」目标/红线"),
+    );
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn upsert_workspace_phase(
+    root_path: String,
+    input: UpsertPhaseInput,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<WorkspaceConfig, String> {
+    watcher.mark_self_write(PathBuf::from(&root_path).join("workspace.json"));
+    let title = input.title.clone();
+    let is_edit = input.id.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+    let cfg = workspace_io::upsert_workspace_phase(&root_path, input).map_err(|e| e.to_string())?;
+    log_change_best_effort(
+        &root_path,
+        if is_edit {
+            "workspace.phase.update"
+        } else {
+            "workspace.phase.create"
+        },
+        "workspace.json",
+        &format!("{}阶段「{title}」", if is_edit { "更新" } else { "新建" }),
+    );
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn delete_workspace_phase(
+    root_path: String,
+    phase_id: String,
+    move_nodes_to_phase_id: Option<String>,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<WorkspaceConfig, String> {
+    let root = PathBuf::from(&root_path);
+    watcher.mark_self_write(root.join("workspace.json"));
+    watcher.mark_self_write(root.join("nodes"));
+    let cfg = workspace_io::delete_workspace_phase(&root_path, &phase_id, move_nodes_to_phase_id)
+        .map_err(|e| e.to_string())?;
+    log_change_best_effort(
+        &root_path,
+        "workspace.phase.delete",
+        &phase_id,
+        "移除阶段大框（保留所有节点与产物文件）",
     );
     Ok(cfg)
 }
@@ -391,11 +478,18 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_default_workspace,
             set_last_workspace,
+            list_saved_projects,
+            register_saved_project,
+            remove_saved_project,
+            create_new_workspace,
+            list_local_orca_bots,
             load_workspace,
             read_artifact,
             save_layout,
             toggle_markdown_checkbox,
             update_workspace_config,
+            upsert_workspace_phase,
+            delete_workspace_phase,
             upsert_markdown_item,
             delete_markdown_item,
             create_workflow_node,
