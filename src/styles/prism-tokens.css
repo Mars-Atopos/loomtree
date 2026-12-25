@@ -1,0 +1,437 @@
+/* ==========================================================================
+   LoomTree — Obsidian Prism 光学配色语义 Token 契约（原创实现）
+   4 套主题：obsidian-dark（默认）/ warm-dark / daylight-crystal / warm-alabaster
+   ========================================================================== */
+
+:root,
+html[data-prism-theme="obsidian-dark"] {
+  color-scheme: dark;
+
+  /* 表面层级 */
+  --prism-bg-sidebar: #09090b;
+  --prism-bg-canvas: #0e0e11;
+  --prism-bg-topbar: rgba(13, 14, 18, 0.88);
+  --prism-bg-card: #141418;
+  --prism-bg-card-hover: #1b1c23;
+  --prism-bg-card-active: #1d202b;
+  --prism-bg-elevated: rgba(19, 20, 25, 0.92);
+  --prism-bg-popover: rgba(23, 24, 30, 0.96);
+  --prism-bg-code: #0b0c10;
+  --prism-bg-code-gutter: #101218;
+  --prism-bg-pill: rgba(255, 255, 255, 0.06);
+  --prism-bg-hover: rgba(255, 255, 255, 0.10);
+  --prism-bg-input: #0c0d11;
+  --prism-bg-stripe: rgba(255, 255, 255, 0.025);
+  --prism-dot-color: #252836;
+  --prism-scrim: rgba(9, 9, 11, 0.68);
+  --prism-minimap-mask: rgba(9, 9, 11, 0.72);
+
+  /* 边框与镜面高光 */
+  --prism-border-subtle: rgba(218, 228, 255, 0.075);
+  --prism-border-default: rgba(218, 228, 255, 0.125);
+  --prism-border-strong: rgba(218, 228, 255, 0.22);
+  --prism-specular: inset 0 1px 0 rgba(255, 255, 255, 0.095);
+  --prism-card-sheen: linear-gradient(
+    172deg,
+    rgba(255, 255, 255, 0.045),
+    rgba(160, 185, 245, 0.015) 36%,
+    rgba(10, 11, 16, 0.2)
+  );
+  --prism-shadow-card: 0 8px 22px -6px rgba(0, 0, 0, 0.65), 0 1px 2px rgba(0, 0, 0, 0.45);
+  --prism-shadow-popover: 0 20px 50px -12px rgba(0, 0, 0, 0.8), 0 4px 14px rgba(0, 0, 0, 0.55);
+  --prism-shadow-drawer: -16px 0 48px rgba(0, 0, 0, 0.72);
+  --prism-shadow-drawer-right: 16px 0 48px rgba(0, 0, 0, 0.72);
+
+  /* 文本层级 */
+  --prism-text-primary: #f2f2f5;
+  --prism-text-secondary: #c4c4ce;
+  --prism-text-muted: #8f93a3;
+  --prism-text-placeholder: #656a7b;
+
+  /* 主强调色与焦点环 */
+  --prism-accent: #669df6;
+  --prism-accent-hover: #7eb0ff;
+  --prism-accent-soft: rgba(102, 157, 246, 0.16);
+  --prism-accent-border: rgba(102, 157, 246, 0.45);
+  --prism-accent-text: #a5c6ff;
+  --prism-accent-fg: #0b0d14;
+  --prism-ring: #669df6;
+  --prism-ring-soft: rgba(102, 157, 246, 0.28);
+
+  /* 语义状态色（深色） */
+  --prism-st-unstarted-hex: #7a8396;
+  --prism-st-unstarted-bg: rgba(122, 131, 150, 0.16);
+  --prism-st-unstarted-fg: #cbd5e1;
+  --prism-st-unstarted-bd: rgba(122, 131, 150, 0.48);
+
+  --prism-st-planning-hex: #669df6;
+  --prism-st-planning-bg: rgba(102, 157, 246, 0.16);
+  --prism-st-planning-fg: #a5c6ff;
+  --prism-st-planning-bd: rgba(102, 157, 246, 0.55);
+
+  --prism-st-progress-hex: #f2b84b;
+  --prism-st-progress-bg: rgba(242, 184, 75, 0.16);
+  --prism-st-progress-fg: #fcd680;
+  --prism-st-progress-bd: rgba(242, 184, 75, 0.65);
+
+  --prism-st-blocked-hex: #ef5a52;
+  --prism-st-blocked-bg: rgba(239, 90, 82, 0.18);
+  --prism-st-blocked-fg: #fca5a5;
+  --prism-st-blocked-bd: rgba(239, 90, 82, 0.85);
+  --prism-st-blocked-panel: rgba(127, 29, 29, 0.34);
+
+  --prism-st-done-hex: #34d399;
+  --prism-st-done-bg: rgba(52, 211, 153, 0.15);
+  --prism-st-done-fg: #86efac;
+  --prism-st-done-bd: rgba(52, 211, 153, 0.58);
+
+  --prism-st-falsified-hex: #565d6e;
+  --prism-st-falsified-bg: rgba(86, 93, 110, 0.22);
+  --prism-st-falsified-fg: #9ca3af;
+  --prism-st-falsified-bd: rgba(100, 116, 139, 0.45);
+
+  /* 棱镜装饰与引用 */
+  --prism-quote-bg: rgba(102, 157, 246, 0.08);
+  --prism-quote-bar: #669df6;
+  --prism-inline-code-bg: rgba(102, 157, 246, 0.12);
+  --prism-inline-code-fg: #93c5fd;
+  --prism-num-fg: #6ee7b7;
+  --prism-warn-bg: rgba(180, 83, 9, 0.24);
+  --prism-warn-bd: rgba(242, 184, 75, 0.38);
+  --prism-warn-fg: #fde68a;
+
+  /* 语法高亮 */
+  --prism-syn-comment: #7c8598;
+  --prism-syn-keyword: #ea7670;
+  --prism-syn-constant: #79c0ff;
+  --prism-syn-string: #93c5fd;
+  --prism-syn-function: #c4b5fd;
+  --prism-syn-tag: #6ee7b7;
+  --prism-syn-entity: #f2b84b;
+
+  /* 字体与弹簧曲线（运行时由 springMotion.ts 注入真实 240Hz linear()） */
+  --font-heading: "JetBrains Mono", "Cascadia Code", "Consolas", ui-monospace, monospace;
+  --font-body: "IBM Plex Sans", "Segoe UI Variable", "Noto Sans SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --prism-spring-snappy: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --prism-spring-default: cubic-bezier(0.22, 1.08, 0.36, 1);
+  --prism-spring-gentle: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ── 暖炭黑（Warm Charcoal） ─────────────────────────────────────────── */
+html[data-prism-theme="warm-dark"] {
+  color-scheme: dark;
+
+  --prism-bg-sidebar: #10100f;
+  --prism-bg-canvas: #141413;
+  --prism-bg-topbar: rgba(20, 19, 18, 0.90);
+  --prism-bg-card: #1b1a18;
+  --prism-bg-card-hover: #23211e;
+  --prism-bg-card-active: #2a241f;
+  --prism-bg-elevated: rgba(27, 25, 22, 0.94);
+  --prism-bg-popover: rgba(28, 25, 22, 0.97);
+  --prism-bg-code: #11100e;
+  --prism-bg-code-gutter: #171512;
+  --prism-bg-pill: rgba(245, 240, 230, 0.065);
+  --prism-bg-hover: rgba(245, 240, 230, 0.11);
+  --prism-bg-input: #11100e;
+  --prism-bg-stripe: rgba(245, 240, 230, 0.03);
+  --prism-dot-color: #2d2823;
+  --prism-scrim: rgba(12, 10, 8, 0.70);
+  --prism-minimap-mask: rgba(16, 14, 12, 0.72);
+
+  --prism-border-subtle: rgba(245, 240, 230, 0.085);
+  --prism-border-default: rgba(245, 240, 230, 0.14);
+  --prism-border-strong: rgba(245, 240, 230, 0.24);
+  --prism-specular: inset 0 1px 0 rgba(255, 244, 228, 0.09);
+  --prism-card-sheen: linear-gradient(
+    172deg,
+    rgba(255, 248, 236, 0.045),
+    rgba(217, 119, 87, 0.02) 38%,
+    rgba(16, 15, 13, 0.22)
+  );
+  --prism-shadow-card: 0 8px 22px -6px rgba(8, 6, 3, 0.68), 0 1px 2px rgba(8, 6, 3, 0.45);
+  --prism-shadow-popover: 0 20px 50px -12px rgba(8, 6, 3, 0.82);
+  --prism-shadow-drawer: -16px 0 48px rgba(8, 6, 3, 0.74);
+  --prism-shadow-drawer-right: 16px 0 48px rgba(8, 6, 3, 0.74);
+
+  --prism-text-primary: #f2efe9;
+  --prism-text-secondary: #cec8bc;
+  --prism-text-muted: #a39e93;
+  --prism-text-placeholder: #756d62;
+
+  --prism-accent: #d97757;
+  --prism-accent-hover: #e59377;
+  --prism-accent-soft: rgba(217, 119, 87, 0.18);
+  --prism-accent-border: rgba(217, 119, 87, 0.48);
+  --prism-accent-text: #f3b59b;
+  --prism-accent-fg: #14110e;
+  --prism-ring: #e08a58;
+  --prism-ring-soft: rgba(224, 138, 88, 0.28);
+
+  --prism-st-unstarted-hex: #8b8378;
+  --prism-st-unstarted-bg: rgba(139, 131, 120, 0.18);
+  --prism-st-unstarted-fg: #d6cfc5;
+  --prism-st-unstarted-bd: rgba(139, 131, 120, 0.48);
+
+  --prism-st-planning-hex: #e08a58;
+  --prism-st-planning-bg: rgba(224, 138, 88, 0.17);
+  --prism-st-planning-fg: #f4be9c;
+  --prism-st-planning-bd: rgba(224, 138, 88, 0.56);
+
+  --prism-st-progress-hex: #eab34d;
+  --prism-st-progress-bg: rgba(234, 179, 77, 0.16);
+  --prism-st-progress-fg: #f9d58b;
+  --prism-st-progress-bd: rgba(234, 179, 77, 0.65);
+
+  --prism-st-blocked-hex: #e56b5d;
+  --prism-st-blocked-bg: rgba(229, 107, 93, 0.18);
+  --prism-st-blocked-fg: #f8b4ac;
+  --prism-st-blocked-bd: rgba(229, 107, 93, 0.85);
+  --prism-st-blocked-panel: rgba(120, 38, 28, 0.34);
+
+  --prism-st-done-hex: #56a87e;
+  --prism-st-done-bg: rgba(86, 168, 126, 0.17);
+  --prism-st-done-fg: #9ce0b9;
+  --prism-st-done-bd: rgba(86, 168, 126, 0.58);
+
+  --prism-st-falsified-hex: #69625a;
+  --prism-st-falsified-bg: rgba(105, 98, 90, 0.22);
+  --prism-st-falsified-fg: #ada59b;
+  --prism-st-falsified-bd: rgba(130, 120, 108, 0.45);
+
+  --prism-quote-bg: rgba(217, 119, 87, 0.09);
+  --prism-quote-bar: #d97757;
+  --prism-inline-code-bg: rgba(217, 119, 87, 0.14);
+  --prism-inline-code-fg: #f3b59b;
+  --prism-num-fg: #8dd6ad;
+  --prism-warn-bg: rgba(154, 72, 24, 0.28);
+  --prism-warn-bd: rgba(234, 179, 77, 0.42);
+  --prism-warn-fg: #fae1a5;
+
+  --prism-syn-comment: #91887c;
+  --prism-syn-keyword: #e8836b;
+  --prism-syn-constant: #f2b86d;
+  --prism-syn-string: #9fd1a8;
+  --prism-syn-function: #d4a6f0;
+  --prism-syn-tag: #7fd4c0;
+  --prism-syn-entity: #f6c270;
+}
+
+/* ── 冷晶浅色（Daylight Crystal） ─────────────────────────────────────── */
+html[data-prism-theme="daylight-crystal"] {
+  color-scheme: light;
+
+  --prism-bg-sidebar: #e8eef6;
+  --prism-bg-canvas: #f4f7fb;
+  --prism-bg-topbar: rgba(255, 255, 255, 0.88);
+  --prism-bg-card: #ffffff;
+  --prism-bg-card-hover: #f8fbff;
+  --prism-bg-card-active: #eef4ff;
+  --prism-bg-elevated: rgba(255, 255, 255, 0.94);
+  --prism-bg-popover: rgba(255, 255, 255, 0.98);
+  --prism-bg-code: #f8fafc;
+  --prism-bg-code-gutter: #eef2f8;
+  --prism-bg-pill: rgba(15, 23, 42, 0.055);
+  --prism-bg-hover: rgba(15, 23, 42, 0.09);
+  --prism-bg-input: #f8fafc;
+  --prism-bg-stripe: rgba(15, 23, 42, 0.025);
+  --prism-dot-color: #cbd5e1;
+  --prism-scrim: rgba(15, 23, 42, 0.28);
+  --prism-minimap-mask: rgba(232, 238, 246, 0.65);
+
+  --prism-border-subtle: rgba(15, 23, 42, 0.09);
+  --prism-border-default: rgba(15, 23, 42, 0.14);
+  --prism-border-strong: rgba(15, 23, 42, 0.26);
+  --prism-specular: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --prism-card-sheen: linear-gradient(
+    176deg,
+    rgba(255, 255, 255, 0.96),
+    rgba(241, 246, 255, 0.6)
+  );
+  --prism-shadow-card: 0 1px 3px rgba(15, 23, 42, 0.08), 0 10px 24px -8px rgba(30, 58, 138, 0.10);
+  --prism-shadow-popover: 0 18px 44px -10px rgba(15, 23, 42, 0.22);
+  --prism-shadow-drawer: -12px 0 38px rgba(15, 23, 42, 0.18);
+  --prism-shadow-drawer-right: 12px 0 38px rgba(15, 23, 42, 0.18);
+
+  --prism-text-primary: #0f172a;
+  --prism-text-secondary: #334155;
+  --prism-text-muted: #4b5b73;
+  --prism-text-placeholder: #64748b;
+
+  --prism-accent: #2563eb;
+  --prism-accent-hover: #1d4ed8;
+  --prism-accent-soft: rgba(37, 99, 235, 0.11);
+  --prism-accent-border: rgba(37, 99, 235, 0.36);
+  --prism-accent-text: #1d4ed8;
+  --prism-accent-fg: #ffffff;
+  --prism-ring: #2563eb;
+  --prism-ring-soft: rgba(37, 99, 235, 0.22);
+
+  --prism-st-unstarted-hex: #64748b;
+  --prism-st-unstarted-bg: rgba(100, 116, 139, 0.12);
+  --prism-st-unstarted-fg: #334155;
+  --prism-st-unstarted-bd: rgba(100, 116, 139, 0.38);
+
+  --prism-st-planning-hex: #2563eb;
+  --prism-st-planning-bg: rgba(37, 99, 235, 0.11);
+  --prism-st-planning-fg: #1d4ed8;
+  --prism-st-planning-bd: rgba(37, 99, 235, 0.45);
+
+  --prism-st-progress-hex: #d97706;
+  --prism-st-progress-bg: rgba(217, 119, 6, 0.12);
+  --prism-st-progress-fg: #92400e;
+  --prism-st-progress-bd: rgba(217, 119, 6, 0.55);
+
+  --prism-st-blocked-hex: #dc2626;
+  --prism-st-blocked-bg: rgba(220, 38, 38, 0.11);
+  --prism-st-blocked-fg: #991b1b;
+  --prism-st-blocked-bd: rgba(220, 38, 38, 0.78);
+  --prism-st-blocked-panel: rgba(254, 226, 226, 0.85);
+
+  --prism-st-done-hex: #059669;
+  --prism-st-done-bg: rgba(5, 150, 105, 0.11);
+  --prism-st-done-fg: #065f46;
+  --prism-st-done-bd: rgba(5, 150, 105, 0.48);
+
+  --prism-st-falsified-hex: #64748b;
+  --prism-st-falsified-bg: rgba(100, 116, 139, 0.11);
+  --prism-st-falsified-fg: #475569;
+  --prism-st-falsified-bd: rgba(100, 116, 139, 0.42);
+
+  --prism-quote-bg: rgba(37, 99, 235, 0.06);
+  --prism-quote-bar: #2563eb;
+  --prism-inline-code-bg: rgba(37, 99, 235, 0.09);
+  --prism-inline-code-fg: #1d4ed8;
+  --prism-num-fg: #047857;
+  --prism-warn-bg: #fef3c7;
+  --prism-warn-bd: rgba(217, 119, 6, 0.4);
+  --prism-warn-fg: #92400e;
+
+  --prism-syn-comment: #64748b;
+  --prism-syn-keyword: #cf222e;
+  --prism-syn-constant: #0550ae;
+  --prism-syn-string: #0a3069;
+  --prism-syn-function: #6f42c1;
+  --prism-syn-tag: #116329;
+  --prism-syn-entity: #953800;
+}
+
+/* ── 暖纸浅色（Warm Alabaster） ───────────────────────────────────────── */
+html[data-prism-theme="warm-alabaster"] {
+  color-scheme: light;
+
+  --prism-bg-sidebar: #ebe6dc;
+  --prism-bg-canvas: #f6f4ee;
+  --prism-bg-topbar: rgba(253, 250, 244, 0.90);
+  --prism-bg-card: #fffdf9;
+  --prism-bg-card-hover: #fbf8f1;
+  --prism-bg-card-active: #f7efe5;
+  --prism-bg-elevated: rgba(253, 249, 243, 0.95);
+  --prism-bg-popover: rgba(253, 249, 242, 0.98);
+  --prism-bg-code: #faf7f0;
+  --prism-bg-code-gutter: #f0ebe0;
+  --prism-bg-pill: rgba(42, 32, 20, 0.055);
+  --prism-bg-hover: rgba(42, 32, 20, 0.095);
+  --prism-bg-input: #fcfaf5;
+  --prism-bg-stripe: rgba(42, 32, 20, 0.03);
+  --prism-dot-color: #d6cfc2;
+  --prism-scrim: rgba(32, 24, 16, 0.28);
+  --prism-minimap-mask: rgba(235, 230, 220, 0.65);
+
+  --prism-border-subtle: rgba(42, 32, 20, 0.09);
+  --prism-border-default: rgba(42, 32, 20, 0.15);
+  --prism-border-strong: rgba(42, 32, 20, 0.26);
+  --prism-specular: inset 0 1px 0 rgba(255, 253, 249, 0.95);
+  --prism-card-sheen: linear-gradient(
+    176deg,
+    rgba(255, 253, 249, 0.96),
+    rgba(250, 244, 234, 0.62)
+  );
+  --prism-shadow-card: 0 1px 3px rgba(42, 32, 20, 0.08), 0 10px 24px -8px rgba(68, 52, 32, 0.10);
+  --prism-shadow-popover: 0 18px 44px -10px rgba(42, 32, 20, 0.22);
+  --prism-shadow-drawer: -12px 0 38px rgba(42, 32, 20, 0.18);
+  --prism-shadow-drawer-right: 12px 0 38px rgba(42, 32, 20, 0.18);
+
+  --prism-text-primary: #1c1814;
+  --prism-text-secondary: #3f3830;
+  --prism-text-muted: #5e5449;
+  --prism-text-placeholder: #7c6f62;
+
+  --prism-accent: #c25934;
+  --prism-accent-hover: #a84927;
+  --prism-accent-soft: rgba(194, 89, 52, 0.12);
+  --prism-accent-border: rgba(194, 89, 52, 0.38);
+  --prism-accent-text: #9a3412;
+  --prism-accent-fg: #ffffff;
+  --prism-ring: #c25934;
+  --prism-ring-soft: rgba(194, 89, 52, 0.22);
+
+  --prism-st-unstarted-hex: #786d60;
+  --prism-st-unstarted-bg: rgba(120, 109, 96, 0.12);
+  --prism-st-unstarted-fg: #443b31;
+  --prism-st-unstarted-bd: rgba(120, 109, 96, 0.38);
+
+  --prism-st-planning-hex: #c25934;
+  --prism-st-planning-bg: rgba(194, 89, 52, 0.12);
+  --prism-st-planning-fg: #9a3412;
+  --prism-st-planning-bd: rgba(194, 89, 52, 0.45);
+
+  --prism-st-progress-hex: #b4690e;
+  --prism-st-progress-bg: rgba(192, 122, 28, 0.13);
+  --prism-st-progress-fg: #854d0e;
+  --prism-st-progress-bd: rgba(192, 122, 28, 0.52);
+
+  --prism-st-blocked-hex: #c53030;
+  --prism-st-blocked-bg: rgba(197, 48, 48, 0.12);
+  --prism-st-blocked-fg: #9b1c1c;
+  --prism-st-blocked-bd: rgba(197, 48, 48, 0.78);
+  --prism-st-blocked-panel: rgba(254, 226, 226, 0.85);
+
+  --prism-st-done-hex: #15803d;
+  --prism-st-done-bg: rgba(21, 128, 61, 0.11);
+  --prism-st-done-fg: #14532d;
+  --prism-st-done-bd: rgba(21, 128, 61, 0.45);
+
+  --prism-st-falsified-hex: #756b5e;
+  --prism-st-falsified-bg: rgba(117, 107, 94, 0.12);
+  --prism-st-falsified-fg: #52493f;
+  --prism-st-falsified-bd: rgba(117, 107, 94, 0.42);
+
+  --prism-quote-bg: rgba(194, 89, 52, 0.07);
+  --prism-quote-bar: #c25934;
+  --prism-inline-code-bg: rgba(194, 89, 52, 0.10);
+  --prism-inline-code-fg: #9a3412;
+  --prism-num-fg: #166534;
+  --prism-warn-bg: #fef3c7;
+  --prism-warn-bd: rgba(192, 122, 28, 0.42);
+  --prism-warn-fg: #78350f;
+
+  --prism-syn-comment: #7c6f62;
+  --prism-syn-keyword: #b4341e;
+  --prism-syn-constant: #1d4e89;
+  --prism-syn-string: #2c6e49;
+  --prism-syn-function: #6d3b8e;
+  --prism-syn-tag: #14532d;
+  --prism-syn-entity: #8a4b08;
+}
+
+/* 棱镜表面质感通用类（零重绘开销，适合画布多节点） */
+.prism-surface {
+  background-color: var(--prism-bg-card);
+  background-image: var(--prism-card-sheen);
+  border-color: var(--prism-border-default);
+  box-shadow: var(--prism-specular), var(--prism-shadow-card);
+}
+
+.prism-glass-bar {
+  background-color: var(--prism-bg-topbar);
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+}
+
+.prism-glass-popover {
+  background-color: var(--prism-bg-popover);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: var(--prism-specular), var(--prism-shadow-popover);
+}

@@ -1,0 +1,387 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+@import "./styles/prism-tokens.css";
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--prism-bg-canvas);
+  color: var(--prism-text-primary);
+  font-family: var(--font-body);
+  overscroll-behavior: none;
+}
+
+::selection {
+  background-color: var(--prism-accent-soft);
+  color: var(--prism-text-primary);
+}
+
+.font-mono-heading {
+  font-family: var(--font-heading);
+}
+
+/* 细滚动条（随四套主题自适应） */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--prism-text-muted) 32%, transparent);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--prism-text-muted) 56%, transparent);
+}
+
+/* 画布防触摸板误触发原生滚屏/页面缩放 */
+.loom-canvas-host {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+/* BLOCKED 阻塞态红边脉冲动效 */
+@keyframes blocked-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px var(--prism-st-blocked-bd),
+      0 0 14px color-mix(in srgb, var(--prism-st-blocked-hex) 26%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px var(--prism-st-blocked-hex),
+      0 0 24px color-mix(in srgb, var(--prism-st-blocked-hex) 46%, transparent);
+  }
+}
+
+.node-blocked-pulse {
+  animation: blocked-pulse 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node-blocked-pulse {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--prism-st-blocked-hex);
+  }
+  .loom-canvas-host .react-flow__controls,
+  .react-flow__node.loom-framework-node-reflow {
+    transition: none;
+  }
+  .loom-step-edge path.react-flow__edge-path {
+    animation: none;
+  }
+}
+
+/* 大框架节点在右侧步骤展开时平滑右移避让（拖拽中自动关闭过渡避免延迟感） */
+.react-flow__node.loom-framework-node-reflow {
+  transition: transform 320ms var(--prism-spring-snappy);
+}
+.react-flow__node.loom-framework-node-reflow.dragging {
+  transition: none;
+}
+
+/* 右侧步骤连线逐笔描边绘制与加速淡出 */
+@keyframes loom-step-edge-draw {
+  from {
+    stroke-dashoffset: 320;
+    opacity: 0;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 0.92;
+  }
+}
+
+.loom-step-edge path.react-flow__edge-path {
+  stroke-dasharray: 320;
+  animation: loom-step-edge-draw 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.loom-step-edge-exiting path.react-flow__edge-path {
+  opacity: 0 !important;
+  transition: opacity 150ms ease-in;
+}
+
+/* 宿主框架卡片右侧叠层活页视觉提示 */
+.loom-node-stack-hint::before,
+.loom-node-stack-hint::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  border-radius: 0 11px 11px 0;
+  border: 1px solid var(--prism-border-default);
+  border-left: none;
+  background-color: var(--prism-bg-card);
+  pointer-events: none;
+  transition: transform 240ms var(--prism-spring-snappy), opacity 200ms ease;
+}
+
+.loom-node-stack-hint::before {
+  right: -5px;
+  width: 6px;
+  opacity: 0.72;
+  z-index: -1;
+}
+
+.loom-node-stack-hint::after {
+  top: 14px;
+  bottom: 14px;
+  right: -9px;
+  width: 6px;
+  opacity: 0.44;
+  z-index: -2;
+}
+
+.loom-node-stack-hint:hover::before {
+  transform: translate3d(2px, 0, 0);
+}
+
+.loom-node-stack-hint:hover::after {
+  transform: translate3d(3px, 0, 0);
+}
+
+/* React Flow 控件与缩略图（全主题 Token 化，左下控件随左侧抽屉平滑让位） */
+.loom-canvas-host .react-flow__controls {
+  transform: translate3d(var(--loom-drawer-offset, 0px), 0, 0);
+  transition: transform 320ms var(--prism-spring-snappy);
+}
+
+.react-flow__controls {
+  background: var(--prism-bg-elevated) !important;
+  border: 1px solid var(--prism-border-default) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+  box-shadow: var(--prism-specular), var(--prism-shadow-card) !important;
+  backdrop-filter: blur(14px);
+}
+
+.react-flow__controls-button {
+  background: transparent !important;
+  border-bottom: 1px solid var(--prism-border-subtle) !important;
+  fill: var(--prism-text-secondary) !important;
+  color: var(--prism-text-secondary) !important;
+  transition: background-color 140ms ease, fill 140ms ease;
+}
+
+.react-flow__controls-button:last-child {
+  border-bottom: none !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--prism-bg-hover) !important;
+  fill: var(--prism-text-primary) !important;
+}
+
+.react-flow__minimap {
+  background: var(--prism-bg-elevated) !important;
+  border: 1px solid var(--prism-border-default) !important;
+  border-radius: 10px !important;
+  box-shadow: var(--prism-specular), var(--prism-shadow-card) !important;
+  backdrop-filter: blur(14px);
+}
+
+.react-flow__attribution {
+  display: none !important;
+}
+
+/* 通用表单输入框基础样式 */
+.prism-input {
+  background-color: var(--prism-bg-input);
+  border: 1px solid var(--prism-border-default);
+  color: var(--prism-text-primary);
+  border-radius: 8px;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.prism-input::placeholder {
+  color: var(--prism-text-placeholder);
+}
+
+.prism-input:focus-visible {
+  outline: none;
+  border-color: var(--prism-accent);
+  box-shadow: 0 0 0 2px var(--prism-ring-soft);
+}
+
+/* Markdown 预览区域高可读排版（4 主题自适应） */
+.loom-markdown {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13.5px;
+  line-height: 1.68;
+  color: var(--prism-text-secondary);
+}
+
+.loom-markdown h1 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--prism-text-primary);
+  margin: 0 0 0.85rem 0;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--prism-border-default);
+}
+
+.loom-markdown h2 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--prism-text-primary);
+  margin: 1.2rem 0 0.55rem 0;
+}
+
+.loom-markdown h3 {
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--prism-text-primary);
+  margin: 0.95rem 0 0.45rem 0;
+}
+
+.loom-markdown p {
+  margin: 0.5rem 0;
+}
+
+.loom-markdown ul,
+.loom-markdown ol {
+  margin: 0.5rem 0;
+  padding-left: 1.35rem;
+}
+
+.loom-markdown li {
+  margin: 0.22rem 0;
+}
+
+.loom-markdown blockquote {
+  margin: 0.7rem 0;
+  padding: 0.5rem 0.85rem;
+  border-left: 3px solid var(--prism-quote-bar);
+  background: var(--prism-quote-bg);
+  color: var(--prism-text-secondary);
+  border-radius: 0 8px 8px 0;
+}
+
+.loom-markdown code {
+  font-family: var(--font-heading);
+  font-size: 12px;
+  background: var(--prism-inline-code-bg);
+  color: var(--prism-inline-code-fg);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+}
+
+.loom-markdown :not(pre) > code {
+  overflow-wrap: break-word;
+}
+
+.loom-markdown pre {
+  margin: 0.75rem 0;
+  padding: 0.85rem;
+  background: var(--prism-bg-code);
+  border: 1px solid var(--prism-border-default);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.loom-markdown pre code {
+  background: transparent;
+  padding: 0;
+  color: var(--prism-text-primary);
+}
+
+.loom-markdown-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0.85rem 0;
+  border: 1px solid var(--prism-border-default);
+  border-radius: 8px;
+  background: var(--prism-bg-code);
+}
+
+.loom-markdown-table-wrap:focus-visible {
+  outline: 2px solid var(--prism-ring);
+  outline-offset: 2px;
+}
+
+.loom-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.8rem 0;
+  font-size: 12.5px;
+}
+
+.loom-markdown-table-wrap table {
+  margin: 0;
+}
+
+.loom-markdown-table-wrap table:has(th:nth-child(4)) {
+  min-width: 600px;
+}
+
+.loom-markdown-table-wrap table:has(th:nth-child(5)) {
+  min-width: 740px;
+}
+
+.loom-markdown th,
+.loom-markdown td {
+  border: 1px solid var(--prism-border-subtle);
+  padding: 0.5rem 0.7rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.loom-markdown-table-wrap th,
+.loom-markdown-table-wrap td {
+  border-top: none;
+  border-left: none;
+}
+
+.loom-markdown-table-wrap th:last-child,
+.loom-markdown-table-wrap td:last-child {
+  border-right: none;
+}
+
+.loom-markdown-table-wrap tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.loom-markdown th {
+  background: var(--prism-bg-code-gutter);
+  color: var(--prism-text-primary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.loom-markdown td {
+  overflow-wrap: break-word;
+  color: var(--prism-text-secondary);
+}
+
+.loom-markdown tr:nth-child(even) td {
+  background: var(--prism-bg-stripe);
+}
+
+.loom-markdown strong {
+  color: var(--prism-text-primary);
+  font-weight: 600;
+}
+
+.loom-markdown a {
+  color: var(--prism-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

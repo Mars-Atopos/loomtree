@@ -1,0 +1,12 @@
+id: node_t1_monitor
+title: 接入 T+1 定时巡检与差异日报推送
+status: UNSTARTED
+parentId: node_root_001
+upstreamIds:
+  - node_agent_pipeline
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: ""
+pinnedFacts: []
+createdAt: "2026-12-24T14:10:00+08:00"
+updatedAt: "2026-12-24T14:10:00+08:00"

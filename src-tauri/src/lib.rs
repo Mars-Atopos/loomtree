@@ -1,0 +1,421 @@
+mod fs_watcher;
+mod updater;
+mod workspace_io;
+
+use fs_watcher::WorkspaceWatcherManager;
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager, State};
+use workspace_io::{
+    ArtifactContent, CreateNodeInput, MergeNodesInput, MergeNodesResult, ReparentNodeInput,
+    ReparentNodeResult, SyncPushResult, TrashSummary, UnmergeNodesInput, UpdateNodeInput,
+    WorkflowNodeMeta, WorkspaceConfig, WorkspaceLayoutState, WorkspaceSnapshot,
+    WorkspaceSyncStatus,
+};
+
+fn app_settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("获取应用配置目录失败: {e}"))?;
+    Ok(dir.join("app_settings.json"))
+}
+
+fn log_change_best_effort(root_path: &str, action: &str, target: &str, summary: &str) {
+    let _ = workspace_io::record_workspace_change(root_path, action, target, summary);
+}
+
+fn app_state_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("获取应用配置目录失败: {e}"))?;
+    Ok(dir.join("app_state.json"))
+}
+
+#[tauri::command]
+fn get_default_workspace(app: AppHandle) -> Option<String> {
+    match app_state_file_path(&app) {
+        Ok(state_file) => workspace_io::resolve_startup_workspace_path(&state_file),
+        Err(_) => workspace_io::resolve_default_workspace_path(),
+    }
+}
+
+#[tauri::command]
+fn set_last_workspace(app: AppHandle, root_path: String) -> Result<(), String> {
+    let state_file = app_state_file_path(&app)?;
+    workspace_io::save_last_workspace_path(&state_file, &root_path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn load_workspace(root_path: String) -> Result<WorkspaceSnapshot, String> {
+    workspace_io::load_workspace(&root_path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn read_artifact(
+    root_path: String,
+    node_id: String,
+    file_name: String,
+) -> Result<ArtifactContent, String> {
+    workspace_io::read_artifact_content(&root_path, &node_id, &file_name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_layout(
+    root_path: String,
+    layout: WorkspaceLayoutState,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<(), String> {
+    let layout_path = PathBuf::from(&root_path)
+        .join(".loomtree")
+        .join("layout.json");
+    watcher.mark_self_write(layout_path);
+    workspace_io::save_layout_state(&root_path, &layout).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn toggle_markdown_checkbox(
+    root_path: String,
+    file_kind: String,
+    line_index: usize,
+    checked: bool,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<String, String> {
+    let file_name = if file_kind == "roadmap" {
+        "roadmap.md"
+    } else {
+        "todos.md"
+    };
+    watcher.mark_self_write(PathBuf::from(&root_path).join(file_name));
+    let updated = workspace_io::toggle_markdown_checkbox(&root_path, &file_kind, line_index, checked)
+        .map_err(|e| e.to_string())?;
+    log_change_best_effort(
+        &root_path,
+        &format!("{file_kind}.toggle"),
+        file_name,
+        &format!("第 {} 行设为{}", line_index + 1, if checked { "已完成" } else { "未完成" }),
+    );
+    Ok(updated)
+}
+
+#[tauri::command]
+fn update_workspace_config(
+    root_path: String,
+    name: String,
+    goal: String,
+    global_anchor: String,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<WorkspaceConfig, String> {
+    watcher.mark_self_write(PathBuf::from(&root_path).join("workspace.json"));
+    let cfg = workspace_io::update_workspace_config(&root_path, name.clone(), goal.clone(), global_anchor)
+        .map_err(|e| e.to_string())?;
+    log_change_best_effort(
+        &root_path,
+        "workspace.config.update",
+        "workspace.json",
+        &format!("更新项目「{name}」目标/红线"),
+    );
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn upsert_markdown_item(
+    root_path: String,
+    file_kind: String,
+    line_index: Option<usize>,
+    checked: bool,
+    content_text: String,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<String, String> {
+    let file_name = if file_kind == "roadmap" {
+        "roadmap.md"
+    } else {
+        "todos.md"
+    };
+    watcher.mark_self_write(PathBuf::from(&root_path).join(file_name));
+    let updated = workspace_io::upsert_markdown_item(
+        &root_path,
+        &file_kind,
+        line_index,
+        checked,
+        content_text.clone(),
+    )
+    .map_err(|e| e.to_string())?;
+    let verb = if line_index.is_some() { "修改" } else { "新增" };
+    log_change_best_effort(
+        &root_path,
+        &format!("{file_kind}.upsert"),
+        file_name,
+        &format!("{verb}：{content_text}"),
+    );
+    Ok(updated)
+}
+
+#[tauri::command]
+fn delete_markdown_item(
+    root_path: String,
+    file_kind: String,
+    line_index: usize,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<String, String> {
+    let file_name = if file_kind == "roadmap" {
+        "roadmap.md"
+    } else {
+        "todos.md"
+    };
+    watcher.mark_self_write(PathBuf::from(&root_path).join(file_name));
+    let updated = workspace_io::delete_markdown_item(&root_path, &file_kind, line_index)
+        .map_err(|e| e.to_string())?;
+    log_change_best_effort(
+        &root_path,
+        &format!("{file_kind}.delete"),
+        file_name,
+        &format!("删除第 {} 行条目", line_index + 1),
+    );
+    Ok(updated)
+}
+
+#[tauri::command]
+fn create_workflow_node(
+    root_path: String,
+    input: CreateNodeInput,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<WorkflowNodeMeta, String> {
+    watcher.mark_self_write(PathBuf::from(&root_path).join("nodes"));
+    let created =
+        workspace_io::create_workflow_node(&root_path, input).map_err(|e| e.to_string())?;
+    watcher.mark_self_write(PathBuf::from(&root_path).join("nodes").join(&created.id));
+    log_change_best_effort(
+        &root_path,
+        "node.create",
+        &created.id,
+        &format!("新建节点「{}」[{}]", created.title, created.status),
+    );
+    Ok(created)
+}
+
+#[tauri::command]
+fn update_workflow_node(
+    root_path: String,
+    input: UpdateNodeInput,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<WorkflowNodeMeta, String> {
+    watcher.mark_self_write(
+        PathBuf::from(&root_path)
+            .join("nodes")
+            .join(&input.id)
+            .join("meta.yaml"),
+    );
+    let updated =
+        workspace_io::update_workflow_node(&root_path, input).map_err(|e| e.to_string())?;
+    log_change_best_effort(
+        &root_path,
+        "node.update",
+        &updated.id,
+        &format!("更新节点「{}」[{}]", updated.title, updated.status),
+    );
+    Ok(updated)
+}
+
+#[tauri::command]
+fn delete_workflow_node(
+    root_path: String,
+    node_id: String,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<Vec<String>, String> {
+    let root = PathBuf::from(&root_path);
+    watcher.mark_self_write(root.join("nodes").join(&node_id));
+    watcher.mark_self_write(root.join(".loomtree").join("layout.json"));
+    watcher.mark_self_write(root.join("nodes"));
+    let siblings = workspace_io::delete_workflow_node(&root_path, &node_id)
+        .map_err(|e| e.to_string())?;
+    for sib in &siblings {
+        watcher.mark_self_write(root.join("nodes").join(sib).join("meta.yaml"));
+    }
+    log_change_best_effort(
+        &root_path,
+        "node.delete",
+        &node_id,
+        &format!("软删除节点（已移至 .loomtree/trash/），同步清理 {} 个引用", siblings.len()),
+    );
+    Ok(siblings)
+}
+
+#[tauri::command]
+fn merge_workflow_nodes(
+    root_path: String,
+    input: MergeNodesInput,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<MergeNodesResult, String> {
+    let root = PathBuf::from(&root_path);
+    watcher.mark_self_write(root.join("nodes"));
+    let res = workspace_io::merge_workflow_nodes(&root_path, input).map_err(|e| e.to_string())?;
+    for id in &res.touched_node_ids {
+        watcher.mark_self_write(root.join("nodes").join(id).join("meta.yaml"));
+    }
+    log_change_best_effort(
+        &root_path,
+        "node.merge",
+        &res.host_node.id,
+        &format!(
+            "将 {} 个节点合并归档至「{}」",
+            res.updated_child_ids.len(),
+            res.host_node.title
+        ),
+    );
+    Ok(res)
+}
+
+#[tauri::command]
+fn unmerge_workflow_node(
+    root_path: String,
+    input: UnmergeNodesInput,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<MergeNodesResult, String> {
+    let root = PathBuf::from(&root_path);
+    watcher.mark_self_write(root.join("nodes"));
+    let res = workspace_io::unmerge_workflow_node(&root_path, input).map_err(|e| e.to_string())?;
+    for id in &res.touched_node_ids {
+        watcher.mark_self_write(root.join("nodes").join(id).join("meta.yaml"));
+    }
+    log_change_best_effort(
+        &root_path,
+        "node.unmerge",
+        &res.host_node.id,
+        &format!(
+            "从「{}」拆出 {} 个节点恢复独立层级",
+            res.host_node.title,
+            res.updated_child_ids.len()
+        ),
+    );
+    Ok(res)
+}
+
+#[tauri::command]
+fn reparent_workflow_node(
+    root_path: String,
+    input: ReparentNodeInput,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<ReparentNodeResult, String> {
+    let root = PathBuf::from(&root_path);
+    watcher.mark_self_write(root.join("nodes"));
+    let res =
+        workspace_io::reparent_workflow_node(&root_path, input).map_err(|e| e.to_string())?;
+    for id in &res.touched_node_ids {
+        watcher.mark_self_write(root.join("nodes").join(id).join("meta.yaml"));
+    }
+    log_change_best_effort(
+        &root_path,
+        "node.reparent",
+        &res.node.id,
+        &format!(
+            "调整节点「{}」归属至 {}",
+            res.node.title,
+            res.node.parent_id.as_deref().unwrap_or("顶层")
+        ),
+    );
+    Ok(res)
+}
+
+#[tauri::command]
+fn get_workspace_sync_status(root_path: String) -> Result<WorkspaceSyncStatus, String> {
+    workspace_io::get_workspace_sync_status(&root_path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn push_sync_to_orca_bot(
+    root_path: String,
+    target_bot: String,
+    custom_orca_cli: Option<String>,
+    session_strategy: Option<String>,
+    project_dir_override: Option<String>,
+) -> Result<SyncPushResult, String> {
+    workspace_io::push_sync_to_orca_bot(
+        &root_path,
+        &target_bot,
+        custom_orca_cli.as_deref(),
+        session_strategy.as_deref(),
+        project_dir_override.as_deref(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reset_sync_session_binding(
+    root_path: String,
+    scope: String,
+) -> Result<WorkspaceSyncStatus, String> {
+    workspace_io::reset_sync_session_binding(&root_path, &scope).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn inspect_workspace_trash(root_path: String) -> Result<TrashSummary, String> {
+    workspace_io::inspect_workspace_trash(&root_path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn load_app_settings(app: AppHandle) -> Result<String, String> {
+    let file = app_settings_file_path(&app)?;
+    Ok(workspace_io::load_app_settings_json(&file))
+}
+
+#[tauri::command]
+fn save_app_settings(app: AppHandle, raw_json: String) -> Result<(), String> {
+    let file = app_settings_file_path(&app)?;
+    workspace_io::save_app_settings_json(&file, &raw_json).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn start_watching_workspace(
+    app: AppHandle,
+    root_path: String,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<String, String> {
+    watcher.watch(app, &root_path)?;
+    Ok(watcher.current_root().unwrap_or(root_path))
+}
+
+#[tauri::command]
+fn stop_watching_workspace(watcher: State<'_, WorkspaceWatcherManager>) {
+    watcher.stop();
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(WorkspaceWatcherManager::default())
+        .manage(updater::UpdaterState::default())
+        .invoke_handler(tauri::generate_handler![
+            get_default_workspace,
+            set_last_workspace,
+            load_workspace,
+            read_artifact,
+            save_layout,
+            toggle_markdown_checkbox,
+            update_workspace_config,
+            upsert_markdown_item,
+            delete_markdown_item,
+            create_workflow_node,
+            update_workflow_node,
+            delete_workflow_node,
+            merge_workflow_nodes,
+            unmerge_workflow_node,
+            reparent_workflow_node,
+            get_workspace_sync_status,
+            push_sync_to_orca_bot,
+            reset_sync_session_binding,
+            inspect_workspace_trash,
+            load_app_settings,
+            save_app_settings,
+            start_watching_workspace,
+            stop_watching_workspace,
+            updater::get_app_update_info,
+            updater::check_app_update,
+            updater::install_pending_update,
+        ])
+        .run(tauri::generate_context!())
+        .expect("启动 LoomTree Tauri 应用失败");
+}
