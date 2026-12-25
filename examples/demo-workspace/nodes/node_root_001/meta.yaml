@@ -1,0 +1,14 @@
+id: node_root_001
+title: 收入对账口径定锚与底表盘点
+status: DONE
+parentId: null
+upstreamIds: []
+isMergedGroup: true
+mergedChildIds:
+  - node_orders_pull
+distilledSummary: 已确定以财务 settle_date 为基准、按 (order_no, sku_id) 双键核对的核心口径，盘点出供应链履约与财务结算两张主表并完成主键唯一性验证。
+pinnedFacts:
+  - 供应链与财务必须按 (order_no, sku_id) 聚合后关联，避免拆包导致金额翻倍
+createdAt: "2026-12-20T09:30:00+08:00"
+updatedAt: "2026-12-22T18:10:00+08:00"
+completedAt: "2026-12-22T18:10:00+08:00"

@@ -1,0 +1,13 @@
+id: node_sql_reconcile
+title: 双表联调与跨境汇率折算 SQL
+status: IN_PROGRESS
+parentId: node_root_001
+upstreamIds:
+  - node_orders_pull
+  - node_finance_rules
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: 已完成测试库供应链与财务双表聚合对齐，国内渠道差异率收敛至 0.04%，正在排查跨境日元订单汇率日期偏移导致的 0.28% 差异。
+pinnedFacts: []
+createdAt: "2026-12-23T09:15:00+08:00"
+updatedAt: "2026-12-24T20:30:00+08:00"

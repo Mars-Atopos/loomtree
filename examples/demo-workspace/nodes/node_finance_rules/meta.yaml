@@ -1,0 +1,12 @@
+id: node_finance_rules
+title: 对齐财务退款与冲红结算口径
+status: BLOCKED
+parentId: node_root_001
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: 已梳理常规整单退款逻辑，但部分退款场景是否生成二次冲红流水仍待财务张工确认，且生产只读权限尚未审批通过。
+pinnedFacts: []
+blockerReason: 等财务张工确认部分退款二次冲红规则，及数仓李工审批 dwd_fin_settlement_detail 权限
+createdAt: "2026-12-22T14:00:00+08:00"
+updatedAt: "2026-12-24T11:20:00+08:00"

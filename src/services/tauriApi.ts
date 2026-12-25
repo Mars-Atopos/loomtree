@@ -1,0 +1,333 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import type {
+  ArtifactContent,
+  CreateNodeInput,
+  MergeNodesInput,
+  MergeNodesResult,
+  ReparentNodeInput,
+  ReparentNodeResult,
+  SyncPushResult,
+  SyncSessionStrategy,
+  TrashSummary,
+  UnmergeNodesInput,
+  UpdateNodeInput,
+  WorkflowNodeMeta,
+  WorkspaceChangeEvent,
+  WorkspaceConfig,
+  WorkspaceLayoutState,
+  WorkspaceSnapshot,
+  WorkspaceSyncStatus,
+} from "@/types/schema";
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: unknown;
+  }
+}
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
+}
+
+export async function getDefaultWorkspacePath(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("get_default_workspace");
+}
+
+export async function saveLastWorkspacePath(rootPath: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_last_workspace", { rootPath });
+}
+
+export async function pickWorkspaceDirectory(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: "选择 LoomTree 本地共享工作区文件夹",
+  });
+  if (typeof selected === "string" && selected.trim()) {
+    return selected;
+  }
+  return null;
+}
+
+export async function loadWorkspaceSnapshot(rootPath: string): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("load_workspace", { rootPath });
+}
+
+export async function readNodeArtifact(
+  rootPath: string,
+  nodeId: string,
+  fileName: string
+): Promise<ArtifactContent> {
+  return invoke<ArtifactContent>("read_artifact", {
+    rootPath,
+    nodeId,
+    fileName,
+  });
+}
+
+export async function saveWorkspaceLayout(
+  rootPath: string,
+  layout: WorkspaceLayoutState
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("save_layout", { rootPath, layout });
+}
+
+export async function toggleWorkspaceCheckbox(
+  rootPath: string,
+  fileKind: "roadmap" | "todos",
+  lineIndex: number,
+  checked: boolean
+): Promise<string> {
+  return invoke<string>("toggle_markdown_checkbox", {
+    rootPath,
+    fileKind,
+    lineIndex,
+    checked,
+  });
+}
+
+export async function updateWorkspaceConfigApi(
+  rootPath: string,
+  name: string,
+  goal: string,
+  globalAnchor: string
+): Promise<WorkspaceConfig> {
+  return invoke<WorkspaceConfig>("update_workspace_config", {
+    rootPath,
+    name,
+    goal,
+    globalAnchor,
+  });
+}
+
+export async function upsertMarkdownItemApi(
+  rootPath: string,
+  fileKind: "roadmap" | "todos",
+  lineIndex: number | null,
+  checked: boolean,
+  contentText: string
+): Promise<string> {
+  return invoke<string>("upsert_markdown_item", {
+    rootPath,
+    fileKind,
+    lineIndex,
+    checked,
+    contentText,
+  });
+}
+
+export async function deleteMarkdownItemApi(
+  rootPath: string,
+  fileKind: "roadmap" | "todos",
+  lineIndex: number
+): Promise<string> {
+  return invoke<string>("delete_markdown_item", {
+    rootPath,
+    fileKind,
+    lineIndex,
+  });
+}
+
+export async function createWorkflowNodeApi(
+  rootPath: string,
+  input: CreateNodeInput
+): Promise<WorkflowNodeMeta> {
+  return invoke<WorkflowNodeMeta>("create_workflow_node", {
+    rootPath,
+    input,
+  });
+}
+
+export async function updateWorkflowNodeApi(
+  rootPath: string,
+  input: UpdateNodeInput
+): Promise<WorkflowNodeMeta> {
+  return invoke<WorkflowNodeMeta>("update_workflow_node", {
+    rootPath,
+    input,
+  });
+}
+
+export async function deleteWorkflowNodeApi(
+  rootPath: string,
+  nodeId: string
+): Promise<string[]> {
+  return invoke<string[]>("delete_workflow_node", {
+    rootPath,
+    nodeId,
+  });
+}
+
+export async function mergeWorkflowNodesApi(
+  rootPath: string,
+  input: MergeNodesInput
+): Promise<MergeNodesResult> {
+  return invoke<MergeNodesResult>("merge_workflow_nodes", {
+    rootPath,
+    input,
+  });
+}
+
+export async function unmergeWorkflowNodeApi(
+  rootPath: string,
+  input: UnmergeNodesInput
+): Promise<MergeNodesResult> {
+  return invoke<MergeNodesResult>("unmerge_workflow_node", {
+    rootPath,
+    input,
+  });
+}
+
+export async function reparentWorkflowNodeApi(
+  rootPath: string,
+  input: ReparentNodeInput
+): Promise<ReparentNodeResult> {
+  return invoke<ReparentNodeResult>("reparent_workflow_node", {
+    rootPath,
+    input,
+  });
+}
+
+export async function pickDirectoryWithTitle(
+  title: string
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title,
+  });
+  if (typeof selected === "string" && selected.trim()) {
+    return selected;
+  }
+  return null;
+}
+
+export async function getWorkspaceSyncStatusApi(
+  rootPath: string
+): Promise<WorkspaceSyncStatus> {
+  return invoke<WorkspaceSyncStatus>("get_workspace_sync_status", { rootPath });
+}
+
+export async function pushSyncToOrcaBotApi(
+  rootPath: string,
+  targetBot: string,
+  customOrcaCli?: string,
+  sessionStrategy?: SyncSessionStrategy,
+  projectDirOverride?: string
+): Promise<SyncPushResult> {
+  return invoke<SyncPushResult>("push_sync_to_orca_bot", {
+    rootPath,
+    targetBot,
+    customOrcaCli: customOrcaCli?.trim() ? customOrcaCli.trim() : null,
+    sessionStrategy: sessionStrategy ?? "project_dedicated",
+    projectDirOverride: projectDirOverride?.trim()
+      ? projectDirOverride.trim()
+      : null,
+  });
+}
+
+export async function resetSyncSessionBindingApi(
+  rootPath: string,
+  scope: "project" | "bot" | "all"
+): Promise<WorkspaceSyncStatus> {
+  return invoke<WorkspaceSyncStatus>("reset_sync_session_binding", {
+    rootPath,
+    scope,
+  });
+}
+
+export async function inspectWorkspaceTrashApi(
+  rootPath: string
+): Promise<TrashSummary> {
+  return invoke<TrashSummary>("inspect_workspace_trash", { rootPath });
+}
+
+export async function loadAppSettingsApi(): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("load_app_settings");
+}
+
+export async function saveAppSettingsApi(rawJson: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("save_app_settings", { rawJson });
+}
+
+export async function startWatchingWorkspace(rootPath: string): Promise<string> {
+  if (!isTauriRuntime()) return rootPath;
+  return invoke<string>("start_watching_workspace", { rootPath });
+}
+
+export async function stopWatchingWorkspace(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("stop_watching_workspace");
+}
+
+export async function subscribeWorkspaceChanges(
+  handler: (event: WorkspaceChangeEvent) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<WorkspaceChangeEvent>("workspace://changed", (evt) => {
+    handler(evt.payload);
+  });
+}
+
+export interface AppUpdateMeta {
+  currentVersion: string;
+  defaultEndpoint: string;
+  repoUrl: string;
+}
+
+export interface UpdateCheckResult {
+  available: boolean;
+  currentVersion: string;
+  latestVersion: string | null;
+  pubDate: string | null;
+  body: string | null;
+  endpointUsed: string;
+  noReleaseYet: boolean;
+}
+
+export interface UpdateProgressEvent {
+  stage: "started" | "downloading" | "installing" | "restarting" | "error";
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  message: string | null;
+}
+
+export async function getAppUpdateInfoApi(): Promise<AppUpdateMeta | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AppUpdateMeta>("get_app_update_info");
+}
+
+export async function checkAppUpdateApi(
+  customEndpoint?: string
+): Promise<UpdateCheckResult> {
+  return invoke<UpdateCheckResult>("check_app_update", {
+    customEndpoint: customEndpoint?.trim() ? customEndpoint.trim() : null,
+  });
+}
+
+export async function installPendingUpdateApi(): Promise<void> {
+  await invoke("install_pending_update");
+}
+
+export async function listenUpdateProgress(
+  handler: (event: UpdateProgressEvent) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<UpdateProgressEvent>("loomtree://update-progress", (evt) => {
+    handler(evt.payload);
+  });
+}

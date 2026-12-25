@@ -1,0 +1,12 @@
+id: node_agent_pipeline
+title: 设计异常归因 Agent Prompt 与工具链
+status: PLANNING
+parentId: node_root_001
+upstreamIds:
+  - node_sql_reconcile
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: 规划中：针对差异金额大于 50 元的订单，自动触发 SQL 钻取与规则归因分类（汇率/赠品/部分退款/延迟入账）。
+pinnedFacts: []
+createdAt: "2026-12-24T14:00:00+08:00"
+updatedAt: "2026-12-24T19:15:00+08:00"

@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build artifacts
+dist/
+dist-ssr/
+src-tauri/target/
+
+# Local runtime cache inside workspaces
+**/.loomtree/
+
+# Private local workspaces (must never be committed or published)
+examples/workcond-agent-workspace/
+
+# Signing keys (must never be committed)
+*.key
+*.key.pub
+tauri-signing*
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+.idea/
