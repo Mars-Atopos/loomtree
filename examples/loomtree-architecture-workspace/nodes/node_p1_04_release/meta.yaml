@@ -1,0 +1,19 @@
+id: node_p1_04_release
+title: "GitHub Actions 签名发版与在线更新（v0.1.0）"
+status: DONE
+parentId: null
+phaseId: phase_1
+upstreamIds:
+  - node_p1_03_canvas
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "配置 Ed25519 密钥签名、公开仓库发布流水线与 Tauri Updater 自动检查升级弹窗。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 架构设计与说明
+    updatedAt: "2026-12-26T02:00:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T02:00:00+08:00"
+updatedAt: "2026-12-26T02:00:00+08:00"
+completedAt: "2026-12-26T02:00:00+08:00"

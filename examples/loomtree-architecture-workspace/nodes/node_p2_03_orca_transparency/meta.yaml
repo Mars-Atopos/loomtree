@@ -1,0 +1,18 @@
+id: node_p2_03_orca_transparency
+title: "Orca 同步目标透明化与本机 Bot 快捷选择"
+status: IN_PROGRESS
+parentId: null
+phaseId: phase_2
+upstreamIds:
+  - node_p2_02_multiproject
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "默认一项目一独立 Orca 会话互不串台，顶栏直接标明同步目标，设置页只读探测本机 Bot 供点选。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 架构设计与说明
+    updatedAt: "2026-12-26T02:00:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T02:00:00+08:00"
+updatedAt: "2026-12-26T02:00:00+08:00"

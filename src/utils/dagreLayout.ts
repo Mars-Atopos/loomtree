@@ -3,6 +3,7 @@ import type {
   Position,
   WorkflowNodeMeta,
   WorkspaceLayoutState,
+  WorkspacePhase,
 } from "@/types/schema";
 
 export const NODE_CARD_WIDTH = 288;
@@ -12,6 +13,25 @@ export const STEP_CARD_HEIGHT = 104;
 export const STEP_OFFSET_X = 72;
 export const STEP_GAP_X = 56;
 export const STEP_GAP_Y = 12;
+
+// L0 项目总览几何基准
+export const HERO_CARD_WIDTH = 540;
+export const HERO_CARD_HEIGHT = 192;
+export const PHASE_CARD_WIDTH = 364;
+export const PHASE_CARD_HEIGHT = 326;
+export const GHOST_PHASE_WIDTH = 364;
+export const GHOST_PHASE_HEIGHT = 104;
+export const OVERVIEW_HERO_TOP_Y = 32;
+export const OVERVIEW_RANK_GAP_Y = 64;
+export const OVERVIEW_COL_GAP_X = 72;
+
+export interface OverviewLayoutResult {
+  heroPosition: Position;
+  phasePositions: Record<string, Position>;
+  edges: Array<{ source: string; target: string; fromHero: boolean }>;
+  ghostPosition: Position;
+  ghostSourceIds: string[];
+}
 
 // 纵向时间主线几何基准：单节点居中落在中轴线，并行节点对称分布在左右两侧
 export const SPINE_CENTER_X = 520;
@@ -114,7 +134,12 @@ export function getFrameworkFlowPredecessors(
  * - depth 0（顶层父节点）与 depth 1（一级子节点）且未被并入他处的节点，构成常态「大框架」；
  * - depth >= 2（孙子及更下层节点）以及被并入 `mergedChildIds` 的节点，全部收进对应大框架宿主节点内。
  */
-export function analyzeTreeHierarchy(nodes: WorkflowNodeMeta[]): TreeHierarchyInfo {
+export function analyzeTreeHierarchy(
+  nodes: WorkflowNodeMeta[],
+  options?: { foldFromDepth?: number }
+): TreeHierarchyInfo {
+  const foldFromDepth = options?.foldFromDepth ?? 2;
+  const maxFrameworkDepth = Math.max(0, foldFromDepth - 1);
   const nodeMap = new Map<string, WorkflowNodeMeta>();
   for (const n of nodes) nodeMap.set(n.id, n);
 
@@ -152,7 +177,7 @@ export function analyzeTreeHierarchy(nodes: WorkflowNodeMeta[]): TreeHierarchyIn
   const frameworkNodeIds = new Set<string>();
   for (const n of nodes) {
     const isMerged = Boolean(mergedIntoHost[n.id]);
-    if (!isMerged && (depthMap[n.id] ?? 0) <= 1) {
+    if (!isMerged && (depthMap[n.id] ?? 0) <= maxFrameworkDepth) {
       frameworkNodeIds.add(n.id);
     }
   }
@@ -281,9 +306,10 @@ export function analyzeTreeHierarchy(nodes: WorkflowNodeMeta[]): TreeHierarchyIn
 export function computeGraphLayout(
   nodes: WorkflowNodeMeta[],
   savedLayout: WorkspaceLayoutState,
-  ignoreSaved = false
+  ignoreSaved = false,
+  options?: { foldFromDepth?: number }
 ): ComputedGraphLayout {
-  const hierarchy = analyzeTreeHierarchy(nodes);
+  const hierarchy = analyzeTreeHierarchy(nodes, options);
   const frameworkNodes = nodes.filter((n) => hierarchy.frameworkNodeIds.has(n.id));
   const frameworkIds = hierarchy.frameworkNodeIds;
   const fwById = new Map<string, WorkflowNodeMeta>();
@@ -524,4 +550,118 @@ export function computeExpandedStepOverlay(
   }
 
   return { stepLayouts, frameworkShifts, popupBoundsByHost };
+}
+
+/**
+ * 计算 L0 项目总览层布局：
+ * - 顶部居中放置项目主题 Hero 主卡；
+ * - 下方按 upstreamPhaseIds 计算拓扑层 Rank，同层按 order 从左到右对称居中排列。
+ */
+export function computeOverviewLayout(
+  phases: WorkspacePhase[]
+): OverviewLayoutResult {
+  const heroPosition: Position = {
+    x: Math.round(SPINE_CENTER_X - HERO_CARD_WIDTH / 2),
+    y: OVERVIEW_HERO_TOP_Y,
+  };
+
+  if (phases.length === 0) {
+    return {
+      heroPosition,
+      phasePositions: {},
+      edges: [],
+      ghostPosition: {
+        x: Math.round(SPINE_CENTER_X - GHOST_PHASE_WIDTH / 2),
+        y: OVERVIEW_HERO_TOP_Y + HERO_CARD_HEIGHT + OVERVIEW_RANK_GAP_Y,
+      },
+      ghostSourceIds: ["__hero__"],
+    };
+  }
+
+  const phaseIds = new Set(phases.map((p) => p.id));
+  const phaseById = new Map<string, WorkspacePhase>();
+  for (const p of phases) phaseById.set(p.id, p);
+
+  const validPreds = new Map<string, string[]>();
+  for (const p of phases) {
+    const preds = (p.upstreamPhaseIds ?? []).filter(
+      (id) => id && id !== p.id && phaseIds.has(id)
+    );
+    validPreds.set(p.id, Array.from(new Set(preds)));
+  }
+
+  const rankMap = new Map<string, number>();
+  const getRank = (id: string, visiting = new Set<string>()): number => {
+    const cached = rankMap.get(id);
+    if (cached !== undefined) return cached;
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    let maxPred = -1;
+    for (const predId of validPreds.get(id) ?? []) {
+      if (!phaseById.has(predId) || visiting.has(predId)) continue;
+      maxPred = Math.max(maxPred, getRank(predId, visiting));
+    }
+    visiting.delete(id);
+    const rank = maxPred + 1;
+    rankMap.set(id, rank);
+    return rank;
+  };
+
+  for (const p of phases) getRank(p.id);
+
+  const ranks = new Map<number, WorkspacePhase[]>();
+  for (const p of phases) {
+    const r = rankMap.get(p.id) ?? 0;
+    const list = ranks.get(r) ?? [];
+    list.push(p);
+    ranks.set(r, list);
+  }
+
+  const phasePositions: Record<string, Position> = {};
+  const firstRowY = OVERVIEW_HERO_TOP_Y + HERO_CARD_HEIGHT + OVERVIEW_RANK_GAP_Y;
+  const sortedRanks = Array.from(ranks.keys()).sort((a, b) => a - b);
+
+  for (const rank of sortedRanks) {
+    const row = (ranks.get(rank) ?? []).slice().sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order;
+      return compareNodeIdNatural(a.id, b.id);
+    });
+    const y = Math.round(
+      firstRowY + rank * (PHASE_CARD_HEIGHT + OVERVIEW_RANK_GAP_Y)
+    );
+    const totalW =
+      row.length * PHASE_CARD_WIDTH +
+      Math.max(0, row.length - 1) * OVERVIEW_COL_GAP_X;
+    const startX = SPINE_CENTER_X - totalW / 2;
+    row.forEach((p, idx) => {
+      phasePositions[p.id] = {
+        x: Math.round(startX + idx * (PHASE_CARD_WIDTH + OVERVIEW_COL_GAP_X)),
+        y,
+      };
+    });
+  }
+
+  const edges: OverviewLayoutResult["edges"] = [];
+  for (const p of phases) {
+    const preds = validPreds.get(p.id) ?? [];
+    if (preds.length === 0) {
+      edges.push({ source: "__hero__", target: p.id, fromHero: true });
+    } else {
+      for (const predId of preds) {
+        edges.push({ source: predId, target: p.id, fromHero: false });
+      }
+    }
+  }
+
+  const lastRank = sortedRanks[sortedRanks.length - 1];
+  const lastRow = ranks.get(lastRank) ?? [];
+  const lastRowY =
+    firstRowY + lastRank * (PHASE_CARD_HEIGHT + OVERVIEW_RANK_GAP_Y);
+  const ghostPosition: Position = {
+    x: Math.round(SPINE_CENTER_X - GHOST_PHASE_WIDTH / 2),
+    y: Math.round(lastRowY + PHASE_CARD_HEIGHT + OVERVIEW_RANK_GAP_Y),
+  };
+  const ghostSourceIds = lastRow.map((p) => p.id);
+
+  return { heroPosition, phasePositions, edges, ghostPosition, ghostSourceIds };
 }

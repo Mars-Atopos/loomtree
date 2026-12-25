@@ -3,10 +3,13 @@ import { produce } from "immer";
 import type {
   ArtifactContent,
   CreateNodeInput,
+  CreateWorkspaceInput,
   MergeNodesInput,
   NodeStatus,
   Position,
+  SavedProjectSummary,
   UpdateNodeInput,
+  UpsertPhaseInput,
   ViewportState,
   WorkflowNodeMeta,
   WorkspaceChangeEvent,
@@ -16,17 +19,22 @@ import type {
 } from "@/types/schema";
 import { normalizeNodeStatus } from "@/types/schema";
 import {
+  createNewWorkspaceApi,
   createWorkflowNodeApi,
   deleteMarkdownItemApi,
   deleteWorkflowNodeApi,
+  deleteWorkspacePhaseApi,
   getDefaultWorkspacePath,
   getWorkspaceSyncStatusApi,
   isTauriRuntime,
+  listSavedProjectsApi,
   loadWorkspaceSnapshot,
   mergeWorkflowNodesApi,
   pickWorkspaceDirectory,
   pushSyncToOrcaBotApi,
   readNodeArtifact,
+  registerSavedProjectApi,
+  removeSavedProjectApi,
   reparentWorkflowNodeApi,
   resetSyncSessionBindingApi,
   saveLastWorkspacePath,
@@ -38,6 +46,7 @@ import {
   updateWorkflowNodeApi,
   updateWorkspaceConfigApi,
   upsertMarkdownItemApi,
+  upsertWorkspacePhaseApi,
 } from "@/services/tauriApi";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { analyzeTreeHierarchy, computeGraphLayout } from "@/utils/dagreLayout";
@@ -99,6 +108,16 @@ function pushUndoEntry(
   return next.length > MAX_UNDO_STACK ? next.slice(next.length - MAX_UNDO_STACK) : next;
 }
 
+const SCRIPT_DOC_EXT_RE = /\.(md|markdown|sql|py|csv|tsv|json|yaml|yml|sh|ps1|ts|tsx|js|jsx|txt)$/i;
+
+/** 归一化本地路径（兼容 Windows 盘符大小写、斜杠方向与 \\?\ 前缀） */
+function normalizeFsPath(p: string): string {
+  let s = p.trim().replace(/\\/g, "/");
+  if (s.startsWith("//?/")) s = s.slice(4);
+  while (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1);
+  return s.toLowerCase();
+}
+
 function findMergedHostId(
   nodes: WorkflowNodeMeta[],
   childId: string
@@ -151,6 +170,7 @@ interface WorkspaceStoreState {
   snapshot: WorkspaceSnapshot | null;
   layout: WorkspaceLayoutState;
   loading: boolean;
+  refreshing: boolean;
   error: string | null;
 
   // 实时文件监听与 Bot 同步状态
@@ -160,6 +180,11 @@ interface WorkspaceStoreState {
   syncStatus: WorkspaceSyncStatus | null;
   syncingToBot: boolean;
   lastSyncToast: { ok: boolean; text: string } | null;
+
+  // 多项目管理状态
+  savedProjects: SavedProjectSummary[];
+  savedProjectsLoading: boolean;
+  projectSwitcherOpen: boolean;
 
   // 选中与视图过滤状态
   selectedNodeId: string | null;
@@ -182,12 +207,27 @@ interface WorkspaceStoreState {
   searchQuery: string;
   focusRequest: { nodeId: string; nonce: number } | null;
 
+  // 两层分期钻取视图状态（null 表示 L0 项目总览层）
+  activePhaseId: string | null;
+  layerTransitionKind: "in" | "out" | null;
+  layerTransitionNonce: number;
+
+  // 新建/编辑阶段弹窗状态
+  phaseModal: {
+    open: boolean;
+    mode: "create" | "edit";
+    phaseId?: string | null;
+    defaultUpstreamPhaseIds?: string[];
+  };
+
   // 新建/编辑节点弹窗状态
   nodeModal: {
     open: boolean;
     mode: "create" | "edit";
     nodeId?: string;
     defaultParentId?: string | null;
+    defaultPhaseId?: string | null;
+    defaultUpstreamIds?: string[];
   };
 
   // 合并归档弹窗状态
@@ -203,13 +243,29 @@ interface WorkspaceStoreState {
   bootstrap: () => Promise<void>;
   openWorkspace: (path: string) => Promise<void>;
   browseAndOpenWorkspace: () => Promise<void>;
-  reloadWorkspace: (reasonEvent?: WorkspaceChangeEvent) => Promise<void>;
+  openProjectSwitcher: () => void;
+  closeProjectSwitcher: () => void;
+  refreshSavedProjects: () => Promise<void>;
+  importExistingProject: () => Promise<void>;
+  createNewProject: (
+    input: CreateWorkspaceInput
+  ) => Promise<{ ok: boolean; error?: string }>;
+  removeProjectFromList: (path: string) => Promise<void>;
+  reloadWorkspace: (
+    reasonEvent?: WorkspaceChangeEvent,
+    options?: { manual?: boolean }
+  ) => Promise<void>;
+  refreshCurrentArtifact: () => Promise<void>;
   selectNode: (
     nodeId: string | null,
     focusCanvas?: boolean,
     openDrawer?: boolean
   ) => Promise<void>;
-  selectArtifact: (nodeId: string, fileName: string) => Promise<void>;
+  selectArtifact: (
+    nodeId: string,
+    fileName: string,
+    options?: { silentLoading?: boolean }
+  ) => Promise<void>;
   setNodeDrawerWidth: (width: number) => void;
   closeNodeDrawer: () => void;
   setInspectorStageExpanded: (expanded: boolean) => void;
@@ -246,9 +302,23 @@ interface WorkspaceStoreState {
     fileKind: "roadmap" | "todos",
     lineIndex: number
   ) => Promise<boolean>;
-  openCreateNodeModal: (defaultParentId?: string | null) => void;
+  openCreateNodeModal: (
+    defaultParentId?: string | null,
+    defaultPhaseId?: string | null,
+    defaultUpstreamIds?: string[]
+  ) => void;
   openEditNodeModal: (nodeId: string) => void;
   closeNodeModal: () => void;
+  enterPhase: (phaseId: string) => void;
+  exitPhaseToOverview: () => void;
+  openCreatePhaseModal: (defaultUpstreamPhaseIds?: string[]) => void;
+  openEditPhaseModal: (phaseId: string) => void;
+  closePhaseModal: () => void;
+  upsertPhase: (input: UpsertPhaseInput) => Promise<boolean>;
+  deletePhase: (
+    phaseId: string,
+    moveNodesToPhaseId?: string | null
+  ) => Promise<boolean>;
   openMergeModal: (
     sourceNodeIds: string[],
     defaultTargetId?: string | null,
@@ -335,6 +405,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   snapshot: null,
   layout: { nodes: {} },
   loading: false,
+  refreshing: false,
   error: null,
 
   watching: false,
@@ -343,6 +414,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   syncStatus: null,
   syncingToBot: false,
   lastSyncToast: null,
+
+  savedProjects: [],
+  savedProjectsLoading: false,
+  projectSwitcherOpen: false,
 
   selectedNodeId: null,
   selectedArtifactFile: null,
@@ -363,6 +438,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   showFalsified: true,
   searchQuery: "",
   focusRequest: null,
+  activePhaseId: null,
+  layerTransitionKind: null,
+  layerTransitionNonce: 0,
+  phaseModal: { open: false, mode: "create", phaseId: null },
   nodeModal: { open: false, mode: "create" },
   mergeModal: { open: false, sourceNodeIds: [] },
 
@@ -377,7 +456,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       }
       unlistenWatcher = await subscribeWorkspaceChanges((evt) => {
         const currentPath = get().workspacePath;
-        if (currentPath && evt.rootPath === currentPath) {
+        if (currentPath && normalizeFsPath(evt.rootPath) === normalizeFsPath(currentPath)) {
           void get().reloadWorkspace(evt);
         }
       });
@@ -386,6 +465,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       set({ runtimeReady: true });
       if (defaultPath) {
         await get().openWorkspace(defaultPath);
+      } else {
+        await get().refreshSavedProjects();
       }
     } else {
       set({
@@ -420,9 +501,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
 
       await startWatchingWorkspace(path);
       // 记录最近打开的工作区路径（存入系统应用配置目录，不随 exe 升级丢失）
-      void saveLastWorkspacePath(path).catch((err) => {
+      try {
+        await saveLastWorkspacePath(path);
+      } catch (err) {
         console.warn("记录上次工作区路径失败:", err);
-      });
+      }
 
       // 打开工作区默认收起左侧节点抽屉与右侧展开步骤，把最大视野留给大框架树状画布
       set({
@@ -442,11 +525,14 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
         expandedStepHostIds: [],
         expandedNestedStepIds: [],
         inlineRenameNodeId: null,
+        activePhaseId: null,
+        layerTransitionKind: null,
         undoStack: [],
         redoStack: [],
       });
 
       void get().refreshSyncStatus();
+      void get().refreshSavedProjects();
     } catch (err) {
       set({
         loading: false,
@@ -463,10 +549,90 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
     }
   },
 
-  reloadWorkspace: async (reasonEvent?: WorkspaceChangeEvent) => {
-    const { workspacePath, snapshot: prevSnapshot, layout: prevLayout, selectedNodeId, selectedArtifactFile } =
-      get();
+  openProjectSwitcher: () => {
+    set({ projectSwitcherOpen: true });
+    void get().refreshSavedProjects();
+  },
+
+  closeProjectSwitcher: () => set({ projectSwitcherOpen: false }),
+
+  refreshSavedProjects: async () => {
+    if (!isTauriRuntime()) return;
+    set({ savedProjectsLoading: true });
+    try {
+      const list = await listSavedProjectsApi(get().workspacePath);
+      set({ savedProjects: list, savedProjectsLoading: false });
+    } catch {
+      set({ savedProjectsLoading: false });
+    }
+  },
+
+  importExistingProject: async () => {
+    const picked = await pickWorkspaceDirectory();
+    if (!picked) return;
+    try {
+      await registerSavedProjectApi(picked);
+      await get().openWorkspace(picked);
+      set({ projectSwitcherOpen: false });
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  createNewProject: async (input) => {
+    try {
+      const createdPath = await createNewWorkspaceApi(input);
+      await get().openWorkspace(createdPath);
+      await get().refreshSavedProjects();
+      set({
+        projectSwitcherOpen: false,
+        lastSyncToast: {
+          ok: true,
+          text: `已新建项目「${input.name.trim()}」`,
+        },
+      });
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: msg };
+    }
+  },
+
+  removeProjectFromList: async (path) => {
+    try {
+      const next = await removeSavedProjectApi(path, get().workspacePath);
+      set({
+        savedProjects: next,
+        lastSyncToast: {
+          ok: true,
+          text: "已从项目列表移出（未删除磁盘文件）",
+        },
+      });
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  reloadWorkspace: async (reasonEvent, options) => {
+    const {
+      workspacePath,
+      snapshot: prevSnapshot,
+      layout: prevLayout,
+      selectedNodeId,
+      selectedArtifactFile,
+      refreshing,
+    } = get();
     if (!workspacePath) return;
+
+    const isManual = Boolean(options?.manual);
+    if (isManual && refreshing) return;
+
+    const startedAt = Date.now();
+    set({ refreshing: true, ...(isManual ? { error: null } : {}) });
 
     try {
       const raw = await loadWorkspaceSnapshot(workspacePath);
@@ -496,26 +662,33 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       }
 
       // 判断当前选中节点是否仍存在
+      const prevNode = prevSnapshot?.nodes.find((n) => n.id === selectedNodeId) ?? null;
+      const prevArtifactNames = new Set(prevNode?.artifacts.map((a) => a.fileName) ?? []);
       const currentNode = snap.nodes.find((n) => n.id === selectedNodeId) ?? null;
 
-      // 如果外部刚在当前选中节点下新建了 .sql / 产物，自动选中它或刷新当前产物内容
+      // 保持当前阅读文件原地刷新；仅当未选中文件或新出现脚本文档时自动切换
       let nextArtifactFile = selectedArtifactFile;
       if (currentNode) {
         const artifactNames = new Set(currentNode.artifacts.map((a) => a.fileName));
         if (!nextArtifactFile || !artifactNames.has(nextArtifactFile)) {
           nextArtifactFile = currentNode.artifacts[0]?.fileName ?? null;
         }
-        // 若变更事件中新增了属于当前节点的 .sql 文件，优先切换展示该新文件
         if (reasonEvent) {
           const prefix = `nodes/${currentNode.id}/`;
-          const newSql = reasonEvent.changedPaths.find(
-            (p) => p.startsWith(prefix) && p.toLowerCase().endsWith(".sql")
-          );
-          if (newSql) {
-            const fname = newSql.slice(prefix.length);
-            if (artifactNames.has(fname)) {
-              nextArtifactFile = fname;
-            }
+          const newlyAddedDoc = reasonEvent.changedPaths
+            .map((p) => p.replace(/\\/g, "/"))
+            .find((p) => {
+              if (!p.startsWith(prefix)) return false;
+              const fname = p.slice(prefix.length);
+              return (
+                !fname.includes("/") &&
+                SCRIPT_DOC_EXT_RE.test(fname) &&
+                artifactNames.has(fname) &&
+                !prevArtifactNames.has(fname)
+              );
+            });
+          if (newlyAddedDoc) {
+            nextArtifactFile = newlyAddedDoc.slice(prefix.length);
           }
         }
       } else {
@@ -532,15 +705,46 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       }));
 
       if (currentNode && nextArtifactFile) {
-        await get().selectArtifact(currentNode.id, nextArtifactFile);
+        const sameFile =
+          nextArtifactFile === selectedArtifactFile &&
+          Boolean(get().artifactContent);
+        await get().selectArtifact(currentNode.id, nextArtifactFile, {
+          silentLoading: sameFile,
+        });
       } else {
         set({ artifactContent: null, artifactError: null });
+      }
+
+      void get().refreshSyncStatus();
+
+      if (isManual) {
+        set({
+          lastSyncToast: {
+            ok: true,
+            text:
+              currentNode && nextArtifactFile
+                ? `已刷新工作区（${snap.nodes.length} 个节点）与 ${nextArtifactFile}`
+                : `已刷新工作区（${snap.nodes.length} 个节点）`,
+          },
+        });
       }
     } catch (err) {
       set({
         error: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      if (isManual) {
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < 240) {
+          await new Promise((resolve) => window.setTimeout(resolve, 240 - elapsed));
+        }
+      }
+      set({ refreshing: false });
     }
+  },
+
+  refreshCurrentArtifact: async () => {
+    await get().reloadWorkspace(undefined, { manual: true });
   },
 
   selectNode: async (nodeId, focusCanvas = false, openDrawer = true) => {
@@ -560,10 +764,38 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
     const target = snap.nodes.find((n) => n.id === nodeId);
     if (!target) return;
 
-    // 若外部定位目标是一个收起的步骤节点，自动展开其所属大框架宿主
+    // 若外部定位目标是一个收起的步骤节点，或位于不同分期大框内，自动切到目标分期并展开宿主
+    const phases = snap.config.phases ?? [];
+    const hasPhases = phases.length > 0;
+    const overviewNodeId = snap.config.overviewNodeId;
+    let nextActivePhaseId = get().activePhaseId;
+    let nextTransitionKind = get().layerTransitionKind;
+    let nextTransitionNonce = get().layerTransitionNonce;
+    if (
+      focusCanvas &&
+      hasPhases &&
+      target.id !== overviewNodeId &&
+      target.phaseId &&
+      phases.some((p) => p.id === target.phaseId) &&
+      nextActivePhaseId !== target.phaseId
+    ) {
+      nextActivePhaseId = target.phaseId;
+      nextTransitionKind = "in";
+      nextTransitionNonce += 1;
+    }
+
     let nextExpandedHosts = get().expandedStepHostIds;
     if (focusCanvas) {
-      const hierarchy = analyzeTreeHierarchy(snap.nodes);
+      const scopeNodes =
+        hasPhases && nextActivePhaseId
+          ? snap.nodes.filter(
+              (n) =>
+                n.id !== overviewNodeId && n.phaseId === nextActivePhaseId
+            )
+          : snap.nodes;
+      const hierarchy = analyzeTreeHierarchy(scopeNodes, {
+        foldFromDepth: hasPhases && nextActivePhaseId ? 1 : 2,
+      });
       const hostId = hierarchy.foldedHostOf[nodeId];
       if (hostId && !nextExpandedHosts.includes(hostId)) {
         nextExpandedHosts = [hostId];
@@ -574,6 +806,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
     set((state) => ({
       selectedNodeId: nodeId,
       nodeDrawerOpen: openDrawer ? true : state.nodeDrawerOpen,
+      activePhaseId: nextActivePhaseId,
+      layerTransitionKind: nextTransitionKind,
+      layerTransitionNonce: nextTransitionNonce,
       expandedStepHostIds: nextExpandedHosts,
       // 外部定位跳转时收起扩散大阅读器，方便看清画布目标节点
       inspectorStageExpanded: focusCanvas ? false : state.inspectorStageExpanded,
@@ -601,16 +836,17 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
     }
   },
 
-  selectArtifact: async (nodeId, fileName) => {
+  selectArtifact: async (nodeId, fileName, options) => {
     const rootPath = get().workspacePath;
     if (!rootPath) return;
 
-    set({
+    const silentLoading = Boolean(options?.silentLoading);
+    set((state) => ({
       selectedNodeId: nodeId,
       selectedArtifactFile: fileName,
-      artifactLoading: true,
+      artifactLoading: silentLoading ? state.artifactLoading : true,
       artifactError: null,
-    });
+    }));
 
     try {
       const content = await readNodeArtifact(rootPath, nodeId, fileName);
@@ -727,7 +963,18 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   resetAutoLayout: () => {
     const snap = get().snapshot;
     if (!snap) return;
-    const { positions } = computeGraphLayout(snap.nodes, get().layout, true);
+    const hasPhases = (snap.config.phases?.length ?? 0) > 0;
+    const activePhaseId = get().activePhaseId;
+    const overviewNodeId = snap.config.overviewNodeId;
+    const scopedNodes =
+      hasPhases && activePhaseId
+        ? snap.nodes.filter(
+            (n) => n.id !== overviewNodeId && n.phaseId === activePhaseId
+          )
+        : snap.nodes;
+    const { positions } = computeGraphLayout(scopedNodes, get().layout, true, {
+      foldFromDepth: hasPhases && activePhaseId ? 1 : 2,
+    });
     const nextLayout = produce(get().layout, (draft) => {
       draft.layoutDirection = "TB_TIMELINE";
       for (const [id, pos] of Object.entries(positions)) {
@@ -847,10 +1094,21 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
     }
   },
 
-  openCreateNodeModal: (defaultParentId = null) =>
-    set({
-      nodeModal: { open: true, mode: "create", defaultParentId },
-    }),
+  openCreateNodeModal: (
+    defaultParentId = null,
+    defaultPhaseId,
+    defaultUpstreamIds
+  ) =>
+    set((state) => ({
+      nodeModal: {
+        open: true,
+        mode: "create",
+        defaultParentId,
+        defaultPhaseId:
+          defaultPhaseId !== undefined ? defaultPhaseId : state.activePhaseId,
+        defaultUpstreamIds,
+      },
+    })),
 
   openEditNodeModal: (nodeId) =>
     set({
@@ -861,6 +1119,120 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
     set((state) => ({
       nodeModal: { ...state.nodeModal, open: false },
     })),
+
+  enterPhase: (phaseId) =>
+    set((state) => ({
+      activePhaseId: phaseId,
+      nodeDrawerOpen: false,
+      inspectorStageExpanded: false,
+      selectedNodeId: null,
+      selectedArtifactFile: null,
+      artifactContent: null,
+      artifactError: null,
+      expandedStepHostIds: [],
+      expandedNestedStepIds: [],
+      layerTransitionKind: "in",
+      layerTransitionNonce: state.layerTransitionNonce + 1,
+    })),
+
+  exitPhaseToOverview: () =>
+    set((state) => ({
+      activePhaseId: null,
+      nodeDrawerOpen: false,
+      inspectorStageExpanded: false,
+      selectedNodeId: null,
+      selectedArtifactFile: null,
+      artifactContent: null,
+      artifactError: null,
+      expandedStepHostIds: [],
+      expandedNestedStepIds: [],
+      layerTransitionKind: "out",
+      layerTransitionNonce: state.layerTransitionNonce + 1,
+    })),
+
+  openCreatePhaseModal: (defaultUpstreamPhaseIds) =>
+    set({
+      phaseModal: {
+        open: true,
+        mode: "create",
+        phaseId: null,
+        defaultUpstreamPhaseIds: Array.isArray(defaultUpstreamPhaseIds)
+          ? defaultUpstreamPhaseIds
+          : undefined,
+      },
+    }),
+
+  openEditPhaseModal: (phaseId) =>
+    set({ phaseModal: { open: true, mode: "edit", phaseId } }),
+
+  closePhaseModal: () =>
+    set((state) => ({ phaseModal: { ...state.phaseModal, open: false } })),
+
+  upsertPhase: async (input) => {
+    const rootPath = get().workspacePath;
+    const prevSnapshot = get().snapshot;
+    if (!rootPath || !prevSnapshot) return false;
+    try {
+      const cfg = await upsertWorkspacePhaseApi(rootPath, input);
+      const isEdit = Boolean(input.id?.trim());
+      set({
+        snapshot: {
+          ...prevSnapshot,
+          config: cfg,
+        },
+        lastSyncToast: {
+          ok: true,
+          text: `${isEdit ? "已更新" : "已新建"}阶段「${input.title.trim()}」`,
+        },
+        error: null,
+      });
+      void get().refreshSyncStatus();
+      return true;
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+      return false;
+    }
+  },
+
+  deletePhase: async (phaseId, moveNodesToPhaseId = null) => {
+    const rootPath = get().workspacePath;
+    const prevSnapshot = get().snapshot;
+    if (!rootPath || !prevSnapshot) return false;
+    try {
+      const cfg = await deleteWorkspacePhaseApi(
+        rootPath,
+        phaseId,
+        moveNodesToPhaseId
+      );
+      const targetPhase = moveNodesToPhaseId?.trim() || null;
+      const nextNodes = prevSnapshot.nodes.map((n) =>
+        n.phaseId === phaseId ? { ...n, phaseId: targetPhase } : n
+      );
+      const leavingActive = get().activePhaseId === phaseId;
+      set((state) => ({
+        snapshot: {
+          ...prevSnapshot,
+          config: cfg,
+          nodes: nextNodes,
+        },
+        activePhaseId: leavingActive ? null : state.activePhaseId,
+        layerTransitionKind: leavingActive ? "out" : state.layerTransitionKind,
+        layerTransitionNonce: leavingActive
+          ? state.layerTransitionNonce + 1
+          : state.layerTransitionNonce,
+        lastSyncToast: {
+          ok: true,
+          text: "已移除阶段大框，所有节点与产物文件已无损保留",
+        },
+        error: null,
+      }));
+      void get().refreshSyncStatus();
+      return true;
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+      return false;
+    }
+  },
 
   openMergeModal: (
     sourceNodeIds,
@@ -899,7 +1271,18 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       };
       const nextNodes = [...prevSnapshot.nodes, created];
       const baseLayout = get().layout;
-      const { positions } = computeGraphLayout(nextNodes, baseLayout, false);
+      const hasPhases = (prevSnapshot.config.phases?.length ?? 0) > 0;
+      const overviewNodeId = prevSnapshot.config.overviewNodeId;
+      const targetPhaseId = created.phaseId ?? null;
+      const layoutScopeNodes =
+        hasPhases && targetPhaseId
+          ? nextNodes.filter(
+              (n) => n.id !== overviewNodeId && n.phaseId === targetPhaseId
+            )
+          : nextNodes;
+      const { positions } = computeGraphLayout(layoutScopeNodes, baseLayout, false, {
+        foldFromDepth: hasPhases && targetPhaseId ? 1 : 2,
+      });
       const nextLayout = produce(baseLayout, (draft) => {
         for (const [id, pos] of Object.entries(positions)) {
           draft.nodes[id] = {
@@ -963,6 +1346,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
                   title: prevMeta.title,
                   status: prevMeta.status,
                   parentId: prevMeta.parentId,
+                  phaseId: prevMeta.phaseId ?? null,
                   upstreamIds: prevMeta.upstreamIds,
                   distilledSummary: prevMeta.distilledSummary,
                   blockerReason: prevMeta.blockerReason ?? null,
@@ -972,6 +1356,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
                   title: updated.title,
                   status: updated.status,
                   parentId: updated.parentId,
+                  phaseId: updated.phaseId ?? null,
                   upstreamIds: updated.upstreamIds,
                   distilledSummary: updated.distilledSummary,
                   blockerReason: updated.blockerReason ?? null,
@@ -998,6 +1383,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       title: trimmed,
       status: target.status,
       parentId: target.parentId,
+      phaseId: target.phaseId ?? null,
       upstreamIds: target.upstreamIds,
       distilledSummary: target.distilledSummary,
       blockerReason: target.blockerReason ?? null,

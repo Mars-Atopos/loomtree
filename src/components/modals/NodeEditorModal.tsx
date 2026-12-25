@@ -12,10 +12,13 @@ import { springAnimate } from "@/utils/springMotion";
 export function NodeEditorModal() {
   const nodeModal = useWorkspaceStore((s) => s.nodeModal);
   const snapshot = useWorkspaceStore((s) => s.snapshot);
+  const activePhaseId = useWorkspaceStore((s) => s.activePhaseId);
   const closeNodeModal = useWorkspaceStore((s) => s.closeNodeModal);
   const createNode = useWorkspaceStore((s) => s.createNode);
   const updateNode = useWorkspaceStore((s) => s.updateNode);
 
+  const phases = snapshot?.config.phases ?? [];
+  const overviewNodeId = snapshot?.config.overviewNodeId;
   const isEdit = nodeModal.mode === "edit";
   const editingNode =
     isEdit && nodeModal.nodeId
@@ -25,6 +28,7 @@ export function NodeEditorModal() {
   const [title, setTitle] = useState("");
   const [nodeId, setNodeId] = useState("");
   const [status, setStatus] = useState<NodeStatus>("PLANNING");
+  const [phaseId, setPhaseId] = useState<string>("");
   const [parentId, setParentId] = useState<string>("");
   const [upstreamIds, setUpstreamIds] = useState<string[]>([]);
   const [distilledSummary, setDistilledSummary] = useState("");
@@ -32,6 +36,7 @@ export function NodeEditorModal() {
   const [initDocName, setInitDocName] = useState("");
   const [initDocContent, setInitDocContent] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
+  const [showAdvancedId, setShowAdvancedId] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -43,12 +48,14 @@ export function NodeEditorModal() {
 
     openerRef.current = document.activeElement as HTMLElement | null;
     setLocalError(null);
+    setShowAdvancedId(false);
     setSubmitting(false);
 
     if (isEdit && editingNode) {
       setTitle(editingNode.title);
       setNodeId(editingNode.id);
       setStatus(editingNode.status);
+      setPhaseId(editingNode.phaseId ?? "");
       setParentId(editingNode.parentId ?? "");
       setUpstreamIds(editingNode.upstreamIds);
       setDistilledSummary(editingNode.distilledSummary);
@@ -59,9 +66,16 @@ export function NodeEditorModal() {
       setTitle("");
       setNodeId("");
       setStatus("PLANNING");
+      setPhaseId(
+        nodeModal.defaultPhaseId ?? activePhaseId ?? phases[0]?.id ?? ""
+      );
       setParentId(nodeModal.defaultParentId ?? "");
       setUpstreamIds(
-        nodeModal.defaultParentId ? [nodeModal.defaultParentId] : []
+        nodeModal.defaultUpstreamIds !== undefined
+          ? nodeModal.defaultUpstreamIds
+          : nodeModal.defaultParentId
+            ? [nodeModal.defaultParentId]
+            : []
       );
       setDistilledSummary("");
       setBlockerReason("");
@@ -87,7 +101,16 @@ export function NodeEditorModal() {
         openerRef.current.focus();
       }
     };
-  }, [editingNode, isEdit, nodeModal.defaultParentId, nodeModal.open]);
+  }, [
+    activePhaseId,
+    editingNode,
+    isEdit,
+    nodeModal.defaultParentId,
+    nodeModal.defaultPhaseId,
+    nodeModal.defaultUpstreamIds,
+    nodeModal.open,
+    phases.length,
+  ]);
 
   // 模态对话框焦点陷阱与 Esc 关闭
   useEffect(() => {
@@ -124,9 +147,14 @@ export function NodeEditorModal() {
 
   if (!nodeModal.open) return null;
 
-  const candidateNodes = (snapshot?.nodes ?? []).filter((n) =>
-    isEdit && editingNode ? n.id !== editingNode.id : true
-  );
+  const candidateNodes = (snapshot?.nodes ?? []).filter((n) => {
+    if (isEdit && editingNode && n.id === editingNode.id) return false;
+    if (phases.length > 0 && n.id === overviewNodeId) return false;
+    if (phases.length > 0 && phaseId && n.phaseId && n.phaseId !== phaseId) {
+      return false;
+    }
+    return true;
+  });
 
   const toggleUpstream = (id: string) => {
     setUpstreamIds((prev) =>
@@ -157,6 +185,7 @@ export function NodeEditorModal() {
         title: trimmedTitle,
         status,
         parentId: parentId || null,
+        phaseId: phases.length > 0 ? phaseId : null,
         upstreamIds,
         distilledSummary: distilledSummary.trim(),
         blockerReason: status === "BLOCKED" ? blockerReason.trim() || null : null,
@@ -173,6 +202,7 @@ export function NodeEditorModal() {
         title: trimmedTitle,
         status,
         parentId: parentId || null,
+        phaseId: phases.length > 0 ? phaseId || null : null,
         upstreamIds,
         distilledSummary: distilledSummary.trim(),
         blockerReason: status === "BLOCKED" ? blockerReason.trim() || null : null,
@@ -279,23 +309,6 @@ export function NodeEditorModal() {
                   className="font-medium"
                   style={{ color: "var(--prism-text-secondary)" }}
                 >
-                  节点 ID（可选）
-                </span>
-                <input
-                  type="text"
-                  value={nodeId}
-                  disabled={isEdit}
-                  onChange={(e) => setNodeId(e.target.value)}
-                  placeholder="留空自动生成"
-                  className="prism-input font-mono-heading h-9 px-3 text-xs disabled:opacity-55"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1.5">
-                <span
-                  className="font-medium"
-                  style={{ color: "var(--prism-text-secondary)" }}
-                >
                   当前状态
                 </span>
                 <select
@@ -310,7 +323,58 @@ export function NodeEditorModal() {
                   ))}
                 </select>
               </label>
+
+              {!isEdit ? (
+                <div className="flex flex-col justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedId((v) => !v)}
+                    className="h-9 cursor-pointer rounded-lg border px-2.5 text-left text-[11px] transition-colors hover:opacity-90"
+                    style={{
+                      borderColor: "var(--prism-border-subtle)",
+                      backgroundColor: "var(--prism-bg-input)",
+                      color: "var(--prism-text-muted)",
+                    }}
+                  >
+                    {showAdvancedId
+                      ? "收起高级：自定义文件夹 ID"
+                      : "高级：自定义文件夹 ID（可选）"}
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col justify-end">
+                  <div
+                    className="font-mono-heading flex h-9 items-center truncate rounded-lg border px-2.5 text-[10.5px]"
+                    title={nodeId}
+                    style={{
+                      borderColor: "var(--prism-border-subtle)",
+                      backgroundColor: "var(--prism-bg-input)",
+                      color: "var(--prism-text-muted)",
+                    }}
+                  >
+                    目录：{nodeId}
+                  </div>
+                </div>
+              )}
             </div>
+
+            {!isEdit && showAdvancedId && (
+              <label className="flex flex-col gap-1.5">
+                <span
+                  className="font-medium"
+                  style={{ color: "var(--prism-text-secondary)" }}
+                >
+                  自定义文件夹 ID（仅英文字母、数字、下划线和短横线）
+                </span>
+                <input
+                  type="text"
+                  value={nodeId}
+                  onChange={(e) => setNodeId(e.target.value)}
+                  placeholder="留空自动生成"
+                  className="prism-input font-mono-heading h-9 px-3 text-xs"
+                />
+              </label>
+            )}
 
             {status === "BLOCKED" && (
               <label className="flex flex-col gap-1.5">
@@ -327,6 +391,33 @@ export function NodeEditorModal() {
                   placeholder="例如：等待财务张工确认退款口径"
                   className="prism-input h-9 px-3 text-xs"
                 />
+              </label>
+            )}
+
+            {phases.length > 0 && (
+              <label className="flex flex-col gap-1.5">
+                <span
+                  className="font-medium"
+                  style={{ color: "var(--prism-text-secondary)" }}
+                >
+                  所属阶段大框
+                </span>
+                <select
+                  value={phaseId}
+                  onChange={(e) => {
+                    setPhaseId(e.target.value);
+                    setParentId("");
+                    setUpstreamIds([]);
+                  }}
+                  className="prism-input h-9 px-2.5 text-xs"
+                >
+                  {phases.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.title}
+                    </option>
+                  ))}
+                  <option value="">暂不归属阶段</option>
+                </select>
               </label>
             )}
 

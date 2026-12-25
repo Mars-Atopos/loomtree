@@ -1,0 +1,17 @@
+id: node_p2_02a_switcher_ui
+title: "Logo 项目切换弹窗与顶栏项目名纯展示化"
+status: IN_PROGRESS
+parentId: node_p2_02_multiproject
+phaseId: phase_2
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "把目录切换统一收归左上角 Logo，顶栏当前项目名改为纯展示防止误触系统选文件夹框。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 架构设计与说明
+    updatedAt: "2026-12-26T02:00:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T02:00:00+08:00"
+updatedAt: "2026-12-26T02:00:00+08:00"

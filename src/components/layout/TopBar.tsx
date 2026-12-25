@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Check,
+  ChevronDown,
   Eye,
   EyeOff,
-  FolderOpen,
+  Folder,
   GitBranch,
   LayoutGrid,
   Palette,
@@ -30,19 +31,18 @@ import { glideIndicator } from "@/utils/springMotion";
 export function TopBar() {
   const snapshot = useWorkspaceStore((s) => s.snapshot);
   const workspacePath = useWorkspaceStore((s) => s.workspacePath);
-  const isTauri = useWorkspaceStore((s) => s.isTauri);
   const watching = useWorkspaceStore((s) => s.watching);
   const lastEvent = useWorkspaceStore((s) => s.lastEvent);
   const loading = useWorkspaceStore((s) => s.loading);
+  const refreshing = useWorkspaceStore((s) => s.refreshing);
   const statusFilter = useWorkspaceStore((s) => s.statusFilter);
   const showFalsified = useWorkspaceStore((s) => s.showFalsified);
   const searchQuery = useWorkspaceStore((s) => s.searchQuery);
   const canvasMode = useWorkspaceStore((s) => s.canvasMode);
   const isEditMode = canvasMode === "edit";
 
-  const browseAndOpenWorkspace = useWorkspaceStore(
-    (s) => s.browseAndOpenWorkspace
-  );
+  const projectSwitcherOpen = useWorkspaceStore((s) => s.projectSwitcherOpen);
+  const openProjectSwitcher = useWorkspaceStore((s) => s.openProjectSwitcher);
   const reloadWorkspace = useWorkspaceStore((s) => s.reloadWorkspace);
   const setStatusFilter = useWorkspaceStore((s) => s.setStatusFilter);
   const toggleShowFalsified = useWorkspaceStore((s) => s.toggleShowFalsified);
@@ -134,17 +134,17 @@ export function TopBar() {
   const lastPathHint = lastEvent?.changedPaths[0] ?? null;
   const activeThemeMeta =
     PRISM_THEMES.find((t) => t.id === theme) ?? PRISM_THEMES[0];
-  const shortBotName = targetBot.trim().replace(/^bot:/i, "") || "Bot";
+  const shortBotName = targetBot.trim().replace(/^bot:/i, "") || "未选Bot";
   const pendingCount = syncStatus?.pendingCount ?? 0;
   const syncLabel =
     sessionStrategy === "project_dedicated"
-      ? "同步项目会话"
+      ? "项目独立会话"
       : sessionStrategy === "bot_dedicated"
-        ? `同步${shortBotName}专聊`
-        : `同步${shortBotName}主聊`;
+        ? `Bot专聊 · ${shortBotName}`
+        : `Bot主聊 · ${shortBotName}`;
   const syncAriaLabel =
     sessionStrategy === "project_dedicated"
-      ? "同步到项目独立会话"
+      ? "同步到当前项目独立会话"
       : sessionStrategy === "bot_dedicated"
         ? `同步给 ${shortBotName} 独立子会话`
         : `同步给 ${shortBotName} 主会话`;
@@ -156,12 +156,12 @@ export function TopBar() {
         : undefined;
   const syncTitle =
     syncMode === "brief_only"
-      ? `当前为仅本地摘要模式（点击刷新 .loomtree/agent_brief.md，待同步 ${pendingCount} 条）`
+      ? `仅本地摘要模式（点击刷新 .loomtree/agent_brief.md，待同步 ${pendingCount} 条）`
       : sessionStrategy === "project_dedicated"
-        ? `${boundSessionTitle ? `复用「${boundSessionTitle}」` : "首次自动新建项目独立会话并持续复用"}（待同步 ${pendingCount} 条${syncStatus?.lastSyncedAt ? ` · 上次 ${syncStatus.lastSyncedAt}` : ""}）`
+        ? `当前连接目标：项目独立会话（不打扰私聊 Bot）· ${boundSessionTitle ? `已绑定复用「${boundSessionTitle}」` : "首次点击同步将自动创建并绑定"} · 平时改动仅记本地日志，点此才推送（待同步 ${pendingCount} 条${syncStatus?.lastSyncedAt ? ` · 上次 ${syncStatus.lastSyncedAt}` : ""}）`
         : sessionStrategy === "bot_dedicated"
-          ? `${boundSessionTitle ? `复用「${boundSessionTitle}」` : `首次在 ${targetBot} 下新建专属子会话并复用`}（待同步 ${pendingCount} 条）`
-          : `同步给 ${targetBot} 主会话（待同步 ${pendingCount} 条${syncStatus?.lastSyncedAt ? ` · 上次 ${syncStatus.lastSyncedAt}` : ""}）`;
+          ? `当前连接目标：Bot 独立子会话（${targetBot || "未填写"}）· ${boundSessionTitle ? `已绑定复用「${boundSessionTitle}」` : "首次点击同步将新建专属子会话"} · 平时改动仅记本地日志，点此才推送（待同步 ${pendingCount} 条）`
+          : `当前连接目标：Bot 主会话（${targetBot || "未填写"}）· 平时改动仅记本地日志，点此才推送（待同步 ${pendingCount} 条${syncStatus?.lastSyncedAt ? ` · 上次 ${syncStatus.lastSyncedAt}` : ""}）`;
 
   return (
     <header
@@ -170,11 +170,20 @@ export function TopBar() {
     >
       <PrismRimOverlay borderRadius={0} radius={220} strokeWidth={1.1} />
 
-      {/* 左侧：品牌 + 工作区切换 + 监听状态 */}
+      {/* 左侧：品牌 Logo（多项目切换入口）+ 当前项目名称（纯展示）+ 监听状态 */}
       <div className="relative z-10 flex min-w-0 items-center gap-2">
-        <div className="flex items-center gap-2">
+        <button
+          id="loomtree-project-switcher-trigger"
+          type="button"
+          onClick={openProjectSwitcher}
+          aria-haspopup="dialog"
+          aria-expanded={projectSwitcherOpen}
+          title="打开项目管理与切换（添加或新建项目）"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-transparent px-1.5 py-1 transition-colors duration-150 hover:border-[var(--prism-border-default)] hover:bg-[var(--prism-bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-1"
+          style={{ outlineColor: "var(--prism-ring)" }}
+        >
           <div
-            className="flex h-7 w-7 items-center justify-center rounded-lg border"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
             style={{
               borderColor: "var(--prism-accent-border)",
               backgroundColor: "var(--prism-accent-soft)",
@@ -189,16 +198,18 @@ export function TopBar() {
           >
             LoomTree
           </span>
-        </div>
+          <ChevronDown
+            className={`h-3.5 w-3.5 transition-transform duration-150 ${projectSwitcherOpen ? "rotate-180" : ""}`}
+            style={{ color: "var(--prism-text-muted)" }}
+            aria-hidden="true"
+          />
+        </button>
 
         <span style={{ color: "var(--prism-border-strong)" }}>/</span>
 
-        <button
-          type="button"
-          onClick={() => void browseAndOpenWorkspace()}
-          disabled={!isTauri}
-          title={workspacePath ?? "打开本地共享工作区文件夹"}
-          className="inline-flex max-w-[230px] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+        <div
+          title={workspacePath ? `当前工作区：${workspacePath}` : "尚未打开工作区（点击左侧 LoomTree 切换或新建）"}
+          className="inline-flex max-w-[230px] select-none items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs"
           style={{
             borderColor: "var(--prism-border-default)",
             backgroundColor: "var(--prism-bg-card)",
@@ -206,15 +217,15 @@ export function TopBar() {
             boxShadow: "var(--prism-specular)",
           }}
         >
-          <FolderOpen
+          <Folder
             className="h-3.5 w-3.5 shrink-0"
             style={{ color: "var(--prism-st-done-hex)" }}
             aria-hidden="true"
           />
           <span className="truncate font-medium">
-            {snapshot?.config.name ?? "打开工作区目录"}
+            {snapshot?.config.name ?? "未打开项目"}
           </span>
-        </button>
+        </div>
 
         <div
           className="hidden items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] xl:inline-flex"
@@ -249,7 +260,7 @@ export function TopBar() {
       {/* 中间：6 态筛选芯片（含 FLIP 物理弹簧滑块） */}
       <div
         ref={filterGroupRef}
-        className="relative z-10 hidden items-center gap-0.5 rounded-lg border p-0.5 lg:flex"
+        className="relative z-10 hidden shrink-0 items-center gap-0.5 rounded-lg border p-0.5 lg:flex"
         style={{
           borderColor: "var(--prism-border-default)",
           backgroundColor: "var(--prism-bg-pill)",
@@ -271,7 +282,7 @@ export function TopBar() {
           }}
           type="button"
           onClick={() => setStatusFilter("ALL")}
-          className="relative z-10 cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors"
+          className="relative z-10 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors"
           style={{
             color:
               statusFilter === "ALL"
@@ -293,7 +304,7 @@ export function TopBar() {
               }}
               type="button"
               onClick={() => setStatusFilter(active ? "ALL" : st)}
-              className="relative z-10 inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors"
+              className="relative z-10 inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11px] transition-colors"
               style={{
                 color: active ? meta.fgVar : "var(--prism-text-muted)",
                 fontWeight: active ? 600 : 400,
@@ -337,7 +348,7 @@ export function TopBar() {
             onClick={() => void pushSyncToBot()}
             title={syncTitle}
             aria-label={syncAriaLabel}
-            className="relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-medium transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             style={{
               borderColor:
                 pendingCount > 0
@@ -358,7 +369,7 @@ export function TopBar() {
             ) : (
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span className="hidden 2xl:inline">{syncLabel}</span>
+            <span className={isEditMode ? "hidden 2xl:inline" : "hidden xl:inline"}>{syncLabel}</span>
             {pendingCount > 0 && (
               <span
                 className="font-mono-heading inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold"
@@ -521,11 +532,12 @@ export function TopBar() {
 
         <button
           type="button"
-          onClick={() => void reloadWorkspace()}
-          disabled={!workspacePath || loading}
-          title="手动重新扫描本地目录"
-          aria-label="手动重新扫描本地目录"
-          className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+          onClick={() => void reloadWorkspace(undefined, { manual: true })}
+          disabled={!workspacePath || loading || refreshing}
+          aria-busy={refreshing}
+          title="重新扫描工作区目录与当前脚本文本 (F5 / Ctrl+R)"
+          aria-label="刷新工作区与脚本"
+          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
           style={{
             borderColor: "var(--prism-border-default)",
             backgroundColor: "var(--prism-bg-card)",
@@ -533,10 +545,15 @@ export function TopBar() {
           }}
         >
           <RefreshCw
-            className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
-            style={loading ? { color: "var(--prism-st-done-hex)" } : undefined}
+            className={`h-3.5 w-3.5 ${loading || refreshing ? "animate-spin" : ""}`}
+            style={
+              loading || refreshing
+                ? { color: "var(--prism-st-done-hex)" }
+                : undefined
+            }
             aria-hidden="true"
           />
+          <span>{refreshing ? "刷新中" : "刷新"}</span>
         </button>
 
         <button

@@ -14,6 +14,7 @@ import {
   PanelLeftOpen,
   Pin,
   PlayCircle,
+  Plus,
   Unlink2,
 } from "lucide-react";
 import { NODE_STATUS_META, type NodeStatus, type WorkflowNodeMeta } from "@/types/schema";
@@ -49,6 +50,8 @@ export interface WorkflowNodeData extends Record<string, unknown> {
   onUnmergeSingle?: (hostId: string, childId: string) => void;
   onRenameTitle?: (nodeId: string, nextTitle: string) => Promise<boolean> | void;
   onConsumeAutoRename?: () => void;
+  onQuickAddBelow?: (meta: WorkflowNodeMeta) => void;
+  onQuickAddRight?: (meta: WorkflowNodeMeta) => void;
 }
 
 export type WorkflowFlowNode = Node<WorkflowNodeData, "workflowNode">;
@@ -96,6 +99,8 @@ function CustomNodeComponent({ data, selected }: NodeProps<WorkflowFlowNode>) {
     onUnmergeSingle,
     onRenameTitle,
     onConsumeAutoRename,
+    onQuickAddBelow,
+    onQuickAddRight,
   } = data;
 
   const visual = NODE_STATUS_META[meta.status] ?? NODE_STATUS_META.UNSTARTED;
@@ -338,16 +343,10 @@ function CustomNodeComponent({ data, selected }: NodeProps<WorkflowFlowNode>) {
               </button>
             ) : !isStep ? (
               <>
-                <span
-                  className="font-mono-heading max-w-[96px] truncate text-[10px]"
-                  style={{ color: "var(--prism-text-muted)" }}
-                >
-                  {meta.id}
-                </span>
                 {onOpenDetails && (
                   <button
                     type="button"
-                    title="打开左侧详情与文件抽屉"
+                    title={`打开左侧详情与文件抽屉 (${meta.id})`}
                     aria-label="打开节点详情"
                     onClick={(e) => {
                       e.stopPropagation();
@@ -560,13 +559,6 @@ function CustomNodeComponent({ data, selected }: NodeProps<WorkflowFlowNode>) {
                 aria-hidden="true"
               />
             </button>
-          ) : isStep ? (
-            <span
-              className="font-mono-heading max-w-[100px] truncate text-[9.5px]"
-              style={{ color: "var(--prism-text-placeholder)" }}
-            >
-              {meta.id}
-            </span>
           ) : null}
         </div>
       </div>
@@ -612,6 +604,48 @@ function CustomNodeComponent({ data, selected }: NodeProps<WorkflowFlowNode>) {
             : "var(--prism-text-muted)",
         }}
       />
+
+      {/* 编辑模式下节点边缘悬停图形 + 快捷按钮 */}
+      {editable && !editingTitle && !exiting && onQuickAddBelow && (
+        <button
+          type="button"
+          title={isStep ? "在同组下方新增步骤" : "向下新建后续节点（自动连前置线）"}
+          aria-label={isStep ? `在 ${meta.title} 下方新增步骤` : `在 ${meta.title} 下方新建节点`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onQuickAddBelow(meta);
+          }}
+          className="nodrag nopan absolute -bottom-3.5 left-1/2 z-30 flex h-6 w-6 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border opacity-0 shadow-md transition-all duration-150 hover:scale-110 hover:border-[var(--prism-accent)] hover:bg-[var(--prism-accent)] hover:text-[var(--prism-accent-fg)] group-hover:opacity-100 focus-visible:opacity-100"
+          style={{
+            borderColor: "var(--prism-accent-border)",
+            backgroundColor: "var(--prism-bg-card)",
+            color: "var(--prism-accent)",
+          }}
+        >
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      )}
+      {editable && !editingTitle && !exiting && !isStep && onQuickAddRight && (
+        <button
+          type="button"
+          title="向右新建步骤子节点"
+          aria-label={`在 ${meta.title} 右侧新建步骤子节点`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onQuickAddRight(meta);
+          }}
+          className="nodrag nopan absolute -right-3.5 top-1/2 z-30 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border opacity-0 shadow-md transition-all duration-150 hover:scale-110 hover:border-[var(--prism-accent)] hover:bg-[var(--prism-accent)] hover:text-[var(--prism-accent-fg)] group-hover:opacity-100 focus-visible:opacity-100"
+          style={{
+            borderColor: "var(--prism-accent-border)",
+            backgroundColor: "var(--prism-bg-card)",
+            color: "var(--prism-accent)",
+          }}
+        >
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 }

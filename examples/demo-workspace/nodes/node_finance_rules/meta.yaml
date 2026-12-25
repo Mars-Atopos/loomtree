@@ -2,6 +2,7 @@ id: node_finance_rules
 title: 对齐财务退款与冲红结算口径
 status: BLOCKED
 parentId: node_root_001
+phaseId: phase_1
 upstreamIds: []
 isMergedGroup: false
 mergedChildIds: []

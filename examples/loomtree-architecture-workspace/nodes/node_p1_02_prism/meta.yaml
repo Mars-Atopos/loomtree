@@ -1,0 +1,19 @@
+id: node_p1_02_prism
+title: "Obsidian Prism 光学配色与 240Hz 弹簧动效"
+status: DONE
+parentId: null
+phaseId: phase_1
+upstreamIds:
+  - node_p1_01_host
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "提取 4 套深浅语义 Token 主题，接入 240Hz 阻尼弹簧曲线、FLIP 滑块与近场棱镜描边。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 架构设计与说明
+    updatedAt: "2026-12-26T02:00:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T02:00:00+08:00"
+updatedAt: "2026-12-26T02:00:00+08:00"
+completedAt: "2026-12-26T02:00:00+08:00"

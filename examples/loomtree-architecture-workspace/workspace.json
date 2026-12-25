@@ -1,0 +1,31 @@
+{
+  "id": "ws_loomtree_architecture",
+  "name": "LoomTree 个人工作流桌面端架构",
+  "goal": "打造本地文件优先、双层分期钻取、多项目管理与 Orca 独立会话协作的桌面工作流工作台，用同一套工具同时推进业务研究与软件自身演进。",
+  "globalAnchor": "架构红线：所有项目数据存放在各自本地文件夹（workspace.json / roadmap.md / todos.md / nodes/），绝不强制上云；公开仓库严禁写入任何个人 Bot 名称、私钥或私有业务工作区；移除项目记录绝不删除磁盘文件。",
+  "overviewNodeId": "node_00_loomtree_root",
+  "phases": [
+    {
+      "id": "phase_1",
+      "code": "PHASE 01",
+      "title": "一期 · 桌面工作台底座与交互引擎",
+      "summary": "完成 Tauri v2 本地读写监听、Obsidian Prism 光学配色与 240Hz 弹簧动效、从上到下时间轴树与右侧弹出步骤交互，并打通 GitHub Releases 自动签名发版。",
+      "status": "DONE",
+      "order": 1,
+      "upstreamPhaseIds": []
+    },
+    {
+      "id": "phase_2",
+      "code": "PHASE 02",
+      "title": "二期 · 多项目管理、Orca 协作与生态拓展",
+      "summary": "落地双层分期钻取与图形化加号操作、多项目切换与空白项目新建、本机 Orca Bot 透明探测，以及后续插件与模型接入骨架。",
+      "status": "IN_PROGRESS",
+      "order": 2,
+      "upstreamPhaseIds": [
+        "phase_1"
+      ]
+    }
+  ],
+  "createdAt": "2026-12-20T09:00:00+08:00",
+  "updatedAt": "2026-12-26T02:00:00+08:00"
+}

@@ -1,0 +1,16 @@
+id: node_00_loomtree_root
+title: "LoomTree 个人工作流桌面端架构 · 项目主干"
+status: IN_PROGRESS
+parentId: null
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "本地文件优先的桌面工作流工作台，用同一套双层分期画布同时管理业务分析与产品自身迭代。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 架构设计与说明
+    updatedAt: "2026-12-26T02:00:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T02:00:00+08:00"
+updatedAt: "2026-12-26T02:00:00+08:00"

@@ -21,6 +21,7 @@ import {
   Maximize2,
   Minimize2,
   Pin,
+  RefreshCw,
   Trash2,
   X,
 } from "lucide-react";
@@ -117,6 +118,7 @@ export function LeftNodeDrawer() {
   const artifactContent = useWorkspaceStore((s) => s.artifactContent);
   const artifactLoading = useWorkspaceStore((s) => s.artifactLoading);
   const artifactError = useWorkspaceStore((s) => s.artifactError);
+  const refreshing = useWorkspaceStore((s) => s.refreshing);
   const stageExpanded = useWorkspaceStore((s) => s.inspectorStageExpanded);
 
   const setNodeDrawerWidth = useWorkspaceStore((s) => s.setNodeDrawerWidth);
@@ -124,6 +126,8 @@ export function LeftNodeDrawer() {
   const setStageExpanded = useWorkspaceStore((s) => s.setInspectorStageExpanded);
   const selectNode = useWorkspaceStore((s) => s.selectNode);
   const selectArtifact = useWorkspaceStore((s) => s.selectArtifact);
+  const refreshCurrentArtifact = useWorkspaceStore((s) => s.refreshCurrentArtifact);
+  const reloadWorkspace = useWorkspaceStore((s) => s.reloadWorkspace);
   const openEditNodeModal = useWorkspaceStore((s) => s.openEditNodeModal);
   const updateNode = useWorkspaceStore((s) => s.updateNode);
   const deleteNode = useWorkspaceStore((s) => s.deleteNode);
@@ -756,7 +760,7 @@ export function LeftNodeDrawer() {
                 className="text-xs"
                 style={{ color: "var(--prism-text-muted)" }}
               >
-                该节点目录下暂无 .md / .sql / .csv 文件
+                该节点目录下暂无 .md / .sql / .py / .csv 等文档与脚本
               </span>
             ) : (
               activeNode.artifacts.map((art) => {
@@ -803,6 +807,29 @@ export function LeftNodeDrawer() {
                 );
               })
             )}
+
+            <button
+              type="button"
+              disabled={refreshing}
+              aria-busy={refreshing}
+              onClick={() => void reloadWorkspace(undefined, { manual: true })}
+              title="重新扫描当前节点目录以加载最新文档与脚本"
+              className="ml-auto inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-[10.5px] font-medium transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              style={{
+                borderColor: "var(--prism-border-default)",
+                backgroundColor: "var(--prism-bg-card)",
+                color: "var(--prism-text-secondary)",
+              }}
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`}
+                style={
+                  refreshing ? { color: "var(--prism-st-done-hex)" } : undefined
+                }
+                aria-hidden="true"
+              />
+              <span>{refreshing ? "扫描中" : "重新扫描目录"}</span>
+            </button>
           </div>
 
           {/* 文件两段式自适应缩放预览舞台 */}
@@ -835,21 +862,44 @@ export function LeftNodeDrawer() {
               </div>
             ) : !artifactContent ? (
               <div
-                className="m-4 flex h-36 items-center justify-center rounded-lg border border-dashed text-xs"
+                className="m-4 flex h-40 flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed px-4 text-center text-xs"
                 style={{
                   borderColor: "var(--prism-border-default)",
                   color: "var(--prism-text-muted)",
                 }}
               >
-                在 nodes/{activeNode.id}/ 下新增 .md / .sql / .csv 后自动出现在此
+                <span>
+                  在 nodes/{activeNode.id}/ 下新增 .md / .sql / .py / .csv 等文档与脚本后自动出现在此
+                </span>
+                <button
+                  type="button"
+                  disabled={refreshing}
+                  aria-busy={refreshing}
+                  onClick={() => void reloadWorkspace(undefined, { manual: true })}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-[11px] font-medium transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                  style={{
+                    borderColor: "var(--prism-border-default)",
+                    backgroundColor: "var(--prism-bg-card)",
+                    color: "var(--prism-text-secondary)",
+                  }}
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <span>重新扫描目录</span>
+                </button>
               </div>
             ) : (
               <ArtifactStagePreview
                 artifactType={artifactContent.type}
                 fileKey={`${artifactContent.nodeId}/${artifactContent.fileName}`}
+                contentVersion={`${artifactContent.updatedAt}:${artifactContent.sizeBytes}`}
                 mode={stageExpanded ? "expanded" : "thumbnail"}
                 onRequestExpand={() => setStageExpanded(true)}
                 onRequestCollapse={() => setStageExpanded(false)}
+                onRefresh={() => void refreshCurrentArtifact()}
+                refreshing={refreshing}
               >
                 {artifactContent.truncated && (
                   <div

@@ -1,0 +1,18 @@
+id: node_p1_01_host
+title: "Tauri v2 本地工作区读写与热监听底座"
+status: DONE
+parentId: null
+phaseId: phase_1
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "Rust 侧实现原子写入、YAML 容错解析、软删除回收站与 Windows 路径归一化实时监听。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 架构设计与说明
+    updatedAt: "2026-12-26T02:00:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T02:00:00+08:00"
+updatedAt: "2026-12-26T02:00:00+08:00"
+completedAt: "2026-12-26T02:00:00+08:00"

@@ -4,15 +4,19 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type {
   ArtifactContent,
   CreateNodeInput,
+  CreateWorkspaceInput,
+  LocalOrcaBotInfo,
   MergeNodesInput,
   MergeNodesResult,
   ReparentNodeInput,
   ReparentNodeResult,
+  SavedProjectSummary,
   SyncPushResult,
   SyncSessionStrategy,
   TrashSummary,
   UnmergeNodesInput,
   UpdateNodeInput,
+  UpsertPhaseInput,
   WorkflowNodeMeta,
   WorkspaceChangeEvent,
   WorkspaceConfig,
@@ -39,6 +43,48 @@ export async function getDefaultWorkspacePath(): Promise<string | null> {
 export async function saveLastWorkspacePath(rootPath: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("set_last_workspace", { rootPath });
+}
+
+export async function listSavedProjectsApi(
+  currentWorkspacePath?: string | null
+): Promise<SavedProjectSummary[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SavedProjectSummary[]>("list_saved_projects", {
+    currentWorkspacePath: currentWorkspacePath ?? null,
+  });
+}
+
+export async function registerSavedProjectApi(
+  rootPath: string
+): Promise<SavedProjectSummary[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SavedProjectSummary[]>("register_saved_project", { rootPath });
+}
+
+export async function removeSavedProjectApi(
+  rootPath: string,
+  currentWorkspacePath?: string | null
+): Promise<SavedProjectSummary[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SavedProjectSummary[]>("remove_saved_project", {
+    rootPath,
+    currentWorkspacePath: currentWorkspacePath ?? null,
+  });
+}
+
+export async function createNewWorkspaceApi(
+  input: CreateWorkspaceInput
+): Promise<string> {
+  return invoke<string>("create_new_workspace", { input });
+}
+
+export async function listLocalOrcaBotsApi(
+  customOrcaCli?: string
+): Promise<LocalOrcaBotInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<LocalOrcaBotInfo[]>("list_local_orca_bots", {
+    customOrcaCli: customOrcaCli?.trim() ? customOrcaCli.trim() : null,
+  });
 }
 
 export async function pickWorkspaceDirectory(): Promise<string | null> {
@@ -103,6 +149,28 @@ export async function updateWorkspaceConfigApi(
     name,
     goal,
     globalAnchor,
+  });
+}
+
+export async function upsertWorkspacePhaseApi(
+  rootPath: string,
+  input: UpsertPhaseInput
+): Promise<WorkspaceConfig> {
+  return invoke<WorkspaceConfig>("upsert_workspace_phase", {
+    rootPath,
+    input,
+  });
+}
+
+export async function deleteWorkspacePhaseApi(
+  rootPath: string,
+  phaseId: string,
+  moveNodesToPhaseId?: string | null
+): Promise<WorkspaceConfig> {
+  return invoke<WorkspaceConfig>("delete_workspace_phase", {
+    rootPath,
+    phaseId,
+    moveNodesToPhaseId: moveNodesToPhaseId ?? null,
   });
 }
 

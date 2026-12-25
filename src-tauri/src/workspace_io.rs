@@ -30,6 +30,22 @@ pub enum IoError {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WorkspacePhase {
+    pub id: String,
+    pub code: String,
+    pub title: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default = "default_status")]
+    pub status: String,
+    #[serde(default)]
+    pub order: u32,
+    #[serde(default)]
+    pub upstream_phase_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkspaceConfig {
     pub id: String,
     pub name: String,
@@ -37,6 +53,10 @@ pub struct WorkspaceConfig {
     pub goal: String,
     #[serde(default)]
     pub global_anchor: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phases: Vec<WorkspacePhase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overview_node_id: Option<String>,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
@@ -66,6 +86,8 @@ pub struct WorkflowNodeMeta {
     pub status: String,
     #[serde(default)]
     pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase_id: Option<String>,
     #[serde(default)]
     pub upstream_ids: Vec<String>,
     #[serde(default)]
@@ -213,11 +235,72 @@ pub fn atomic_write_string(target_path: &Path, content: &str) -> Result<(), IoEr
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedProjectRecord {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias_name: Option<String>,
+    #[serde(default)]
+    pub added_at: String,
+    #[serde(default)]
+    pub last_opened_at: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_workspace_path: Option<String>,
+    #[serde(default)]
+    pub projects: Vec<SavedProjectRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedProjectSummary {
+    pub path: String,
+    pub name: String,
+    pub goal: String,
+    pub exists: bool,
+    pub has_workspace_json: bool,
+    pub phase_count: usize,
+    pub node_count: usize,
+    pub done_node_count: usize,
+    pub pending_sync_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_project_session_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_bot_session_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_bot_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_synced_at: Option<String>,
+    pub last_opened_at: String,
+    pub is_current: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateWorkspaceInput {
+    pub target_dir: String,
+    pub name: String,
+    #[serde(default)]
+    pub goal: String,
+    #[serde(default)]
+    pub global_anchor: String,
+    #[serde(default)]
+    pub first_phase_title: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalOrcaBotInfo {
+    pub id: String,
+    pub name: String,
+    pub agent: String,
+    pub paused: bool,
+    pub chat_count: usize,
 }
 
 /// 读取用户配置目录中的 app_state.json
@@ -228,17 +311,377 @@ pub fn load_app_state(state_file: &Path) -> AppState {
     }
 }
 
-/// 原子保存上次打开的工作区路径到 app_state.json
+fn save_app_state(state_file: &Path, state: &AppState) -> Result<(), IoError> {
+    let json = serde_json::to_string_pretty(state)?;
+    atomic_write_string(state_file, &json)
+}
+
+fn upsert_project_record(state: &mut AppState, workspace_path: &str, update_opened_at: bool) -> bool {
+    let trimmed = workspace_path.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let key = normalize_dir_key(trimmed);
+    let now = Utc::now().to_rfc3339();
+    if let Some(existing) = state
+        .projects
+        .iter_mut()
+        .find(|p| normalize_dir_key(&p.path) == key)
+    {
+        existing.path = trimmed.to_string();
+        if existing.added_at.trim().is_empty() {
+            existing.added_at = now.clone();
+        }
+        if update_opened_at || existing.last_opened_at.trim().is_empty() {
+            existing.last_opened_at = now;
+        }
+        return false;
+    }
+    state.projects.push(SavedProjectRecord {
+        path: trimmed.to_string(),
+        alias_name: None,
+        added_at: now.clone(),
+        last_opened_at: now,
+    });
+    true
+}
+
+/// 原子保存上次打开的工作区路径到 app_state.json，并保留/去重已注册项目列表
 pub fn save_last_workspace_path(state_file: &Path, workspace_path: &str) -> Result<(), IoError> {
     let trimmed = workspace_path.trim();
     if trimmed.is_empty() {
         return Ok(());
     }
-    let state = AppState {
-        last_workspace_path: Some(trimmed.to_string()),
+    let mut state = load_app_state(state_file);
+    state.last_workspace_path = Some(trimmed.to_string());
+    upsert_project_record(&mut state, trimmed, true);
+    save_app_state(state_file, &state)
+}
+
+fn count_workspace_nodes_summary(root_path: &Path, overview_node_id: Option<&str>) -> (usize, usize) {
+    let nodes_dir = root_path.join("nodes");
+    if !nodes_dir.is_dir() {
+        return (0, 0);
+    }
+    let mut total = 0usize;
+    let mut done = 0usize;
+    let Ok(entries) = fs::read_dir(&nodes_dir) else {
+        return (0, 0);
     };
-    let json = serde_json::to_string_pretty(&state)?;
-    atomic_write_string(state_file, &json)
+    for entry in entries.flatten() {
+        let node_dir = entry.path();
+        if !node_dir.is_dir() {
+            continue;
+        }
+        let folder_name = node_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if folder_name.starts_with('.') {
+            continue;
+        }
+        let meta_path = node_dir.join("meta.yaml");
+        if !meta_path.is_file() {
+            continue;
+        }
+        let Ok(raw_yaml) = fs::read_to_string(&meta_path) else {
+            continue;
+        };
+        let Ok(meta) = serde_yaml_ng::from_str::<WorkflowNodeMeta>(strip_utf8_bom(&raw_yaml)) else {
+            continue;
+        };
+        let resolved_id = if meta.id.trim().is_empty() {
+            folder_name
+        } else {
+            meta.id.trim()
+        };
+        if overview_node_id.is_some_and(|oid| oid == resolved_id) {
+            continue;
+        }
+        total += 1;
+        if meta.status.trim().eq_ignore_ascii_case("DONE") {
+            done += 1;
+        }
+    }
+    (total, done)
+}
+
+fn build_saved_project_summary(
+    record: &SavedProjectRecord,
+    current_key: Option<&str>,
+) -> SavedProjectSummary {
+    let root_path = PathBuf::from(&record.path);
+    let exists = root_path.is_dir();
+    let ws_json = root_path.join("workspace.json");
+    let has_workspace_json = exists && ws_json.is_file();
+
+    let fallback_name = record
+        .alias_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            root_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| record.path.clone());
+
+    let (name, goal, phase_count, overview_node_id) = if has_workspace_json {
+        match fs::read_to_string(&ws_json)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<WorkspaceConfig>(strip_utf8_bom(&raw)).ok())
+        {
+            Some(cfg) => (
+                if cfg.name.trim().is_empty() {
+                    fallback_name
+                } else {
+                    cfg.name
+                },
+                cfg.goal,
+                cfg.phases.len(),
+                cfg.overview_node_id,
+            ),
+            None => (fallback_name, String::new(), 0, None),
+        }
+    } else {
+        (fallback_name, String::new(), 0, None)
+    };
+
+    let (node_count, done_node_count) = if exists {
+        count_workspace_nodes_summary(&root_path, overview_node_id.as_deref())
+    } else {
+        (0, 0)
+    };
+
+    let (
+        pending_sync_count,
+        bound_project_session_title,
+        bound_bot_session_title,
+        bound_bot_target,
+        last_synced_at,
+    ) = if exists {
+        let cursor = read_sync_cursor(&root_path);
+        let entries = read_change_log(&root_path);
+        let pending = entries
+            .iter()
+            .filter(|e| e.seq > cursor.last_synced_seq)
+            .count();
+        (
+            pending,
+            cursor.project_session_title,
+            cursor.bot_session_title,
+            cursor.bot_session_target,
+            cursor.last_synced_at,
+        )
+    } else {
+        (0, None, None, None, None)
+    };
+
+    let is_current = current_key
+        .map(|ck| normalize_dir_key(&record.path) == ck)
+        .unwrap_or(false);
+
+    SavedProjectSummary {
+        path: record.path.clone(),
+        name,
+        goal,
+        exists,
+        has_workspace_json,
+        phase_count,
+        node_count,
+        done_node_count,
+        pending_sync_count,
+        bound_project_session_title,
+        bound_bot_session_title,
+        bound_bot_target,
+        last_synced_at,
+        last_opened_at: record.last_opened_at.clone(),
+        is_current,
+    }
+}
+
+fn build_project_summaries(
+    state: &AppState,
+    current_workspace_path: Option<&str>,
+) -> Vec<SavedProjectSummary> {
+    let current_key = current_workspace_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_dir_key);
+    let mut items: Vec<SavedProjectSummary> = state
+        .projects
+        .iter()
+        .map(|rec| build_saved_project_summary(rec, current_key.as_deref()))
+        .collect();
+    items.sort_by(|a, b| {
+        b.is_current
+            .cmp(&a.is_current)
+            .then_with(|| b.last_opened_at.cmp(&a.last_opened_at))
+    });
+    items
+}
+
+/// 列出已保存的所有项目摘要（兼容旧版单字段 app_state.json，自动补录 lastWorkspacePath 与当前打开项目）
+pub fn list_saved_projects(
+    state_file: &Path,
+    current_workspace_path: Option<&str>,
+) -> Vec<SavedProjectSummary> {
+    let mut state = load_app_state(state_file);
+    let mut dirty = false;
+
+    if let Some(last) = state.last_workspace_path.clone() {
+        if Path::new(&last).is_dir() && upsert_project_record(&mut state, &last, false) {
+            dirty = true;
+        }
+    }
+    if let Some(cur) = current_workspace_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if Path::new(cur).is_dir() && upsert_project_record(&mut state, cur, false) {
+            dirty = true;
+        }
+    }
+
+    if dirty {
+        let _ = save_app_state(state_file, &state);
+    }
+
+    build_project_summaries(&state, current_workspace_path)
+}
+
+/// 将已有工作区路径登记到已保存项目列表
+pub fn register_saved_project(
+    state_file: &Path,
+    workspace_path: &str,
+) -> Result<Vec<SavedProjectSummary>, IoError> {
+    let trimmed = workspace_path.trim();
+    if trimmed.is_empty() || !Path::new(trimmed).is_dir() {
+        return Err(IoError::InvalidWorkspace(workspace_path.to_string()));
+    }
+    let mut state = load_app_state(state_file);
+    upsert_project_record(&mut state, trimmed, true);
+    state.last_workspace_path = Some(trimmed.to_string());
+    save_app_state(state_file, &state)?;
+    Ok(build_project_summaries(&state, Some(trimmed)))
+}
+
+/// 从项目列表中移除记录（仅修改 app_state.json，绝不删除磁盘目录或任何文件）
+pub fn remove_saved_project(
+    state_file: &Path,
+    workspace_path: &str,
+    current_workspace_path: Option<&str>,
+) -> Result<Vec<SavedProjectSummary>, IoError> {
+    let target_key = normalize_dir_key(workspace_path);
+    let mut state = load_app_state(state_file);
+    state
+        .projects
+        .retain(|p| normalize_dir_key(&p.path) != target_key);
+    if state
+        .last_workspace_path
+        .as_deref()
+        .is_some_and(|p| normalize_dir_key(p) == target_key)
+    {
+        state.last_workspace_path = state.projects.first().map(|p| p.path.clone());
+    }
+    save_app_state(state_file, &state)?;
+    Ok(build_project_summaries(&state, current_workspace_path))
+}
+
+/// 在指定空目录初始化标准 LoomTree 空白工作区并注册到项目列表（绝不覆盖已有 workspace.json）
+pub fn create_new_workspace(
+    state_file: &Path,
+    input: CreateWorkspaceInput,
+) -> Result<String, IoError> {
+    let target_dir = input.target_dir.trim();
+    let name = input.name.trim();
+    if target_dir.is_empty() {
+        return Err(IoError::InvalidInput("项目文件夹路径不能为空".to_string()));
+    }
+    if name.is_empty() {
+        return Err(IoError::InvalidInput("项目名称不能为空".to_string()));
+    }
+
+    let root = PathBuf::from(target_dir);
+    let ws_json_path = root.join("workspace.json");
+    if ws_json_path.exists() {
+        return Err(IoError::InvalidInput(
+            "该目录已存在 workspace.json，请改用「打开已有文件夹」或更换空目录".to_string(),
+        ));
+    }
+
+    fs::create_dir_all(root.join("nodes"))?;
+
+    let now = Utc::now().to_rfc3339();
+    let ws_id = format!("ws_{}", Utc::now().timestamp_millis());
+    let first_phase_title = input
+        .first_phase_title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("一期 · 核心架构与首批交付")
+        .to_string();
+
+    let goal = input.goal.trim().to_string();
+    let global_anchor = input.global_anchor.trim().to_string();
+
+    let config = WorkspaceConfig {
+        id: ws_id,
+        name: name.to_string(),
+        goal: goal.clone(),
+        global_anchor: global_anchor.clone(),
+        phases: vec![WorkspacePhase {
+            id: "phase_1".to_string(),
+            code: "PHASE 01".to_string(),
+            title: first_phase_title.clone(),
+            summary: "项目的首个执行阶段，进入后可按需新建节点并逐步拆解验证。".to_string(),
+            status: "PLANNING".to_string(),
+            order: 1,
+            upstream_phase_ids: Vec::new(),
+        }],
+        overview_node_id: None,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+
+    atomic_write_string(&ws_json_path, &serde_json::to_string_pretty(&config)?)?;
+
+    let roadmap_md = format!(
+        "# 路线图\n\n## 待完成\n- [ ] M1: 完成「{first_phase_title}」核心节点拆解\n- [ ] M2: 产出首版可验证文档或代码结果\n"
+    );
+    let todos_md = format!(
+        "# 外部对接与待办\n\n## 未完成\n- [ ] 明确「{name}」的关键目标、范围与验收标准\n"
+    );
+    let knowledge_md = format!(
+        "# 全局知识板\n\n## 项目主目标\n{}\n\n## 核心原则与红线\n{}\n",
+        if goal.is_empty() {
+            "（点击右侧主项目说明编辑补充）"
+        } else {
+            &goal
+        },
+        if global_anchor.is_empty() {
+            "（暂无，可随时补充关键口径或约束）"
+        } else {
+            &global_anchor
+        }
+    );
+
+    if !root.join("roadmap.md").exists() {
+        atomic_write_string(&root.join("roadmap.md"), &roadmap_md)?;
+    }
+    if !root.join("todos.md").exists() {
+        atomic_write_string(&root.join("todos.md"), &todos_md)?;
+    }
+    if !root.join("knowledge_board.md").exists() {
+        atomic_write_string(&root.join("knowledge_board.md"), &knowledge_md)?;
+    }
+
+    let final_path = root.to_string_lossy().to_string();
+    save_last_workspace_path(state_file, &final_path)?;
+    Ok(final_path)
 }
 
 /// 启动时决定默认打开的工作区：有效历史路径优先，否则回退内置演示工作区
@@ -425,6 +868,8 @@ fn fallback_workspace_config(root_path: &Path) -> WorkspaceConfig {
         name,
         goal: String::new(),
         global_anchor: String::new(),
+        phases: Vec::new(),
+        overview_node_id: None,
         created_at: now.clone(),
         updated_at: now,
     }
@@ -607,6 +1052,8 @@ pub struct CreateNodeInput {
     #[serde(default)]
     pub parent_id: Option<String>,
     #[serde(default)]
+    pub phase_id: Option<String>,
+    #[serde(default)]
     pub upstream_ids: Vec<String>,
     #[serde(default)]
     pub distilled_summary: String,
@@ -628,11 +1075,31 @@ pub struct UpdateNodeInput {
     #[serde(default)]
     pub parent_id: Option<String>,
     #[serde(default)]
+    pub phase_id: Option<String>,
+    #[serde(default)]
     pub upstream_ids: Vec<String>,
     #[serde(default)]
     pub distilled_summary: String,
     #[serde(default)]
     pub blocker_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertPhaseInput {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default = "default_status")]
+    pub status: String,
+    #[serde(default)]
+    pub order: Option<u32>,
+    #[serde(default)]
+    pub upstream_phase_ids: Vec<String>,
 }
 
 fn normalize_status_str(raw: &str) -> &'static str {
@@ -711,6 +1178,199 @@ pub fn update_workspace_config(
     cfg.global_anchor = global_anchor.trim().to_string();
     cfg.updated_at = Utc::now().to_rfc3339();
 
+    let json = serde_json::to_string_pretty(&cfg)?;
+    atomic_write_string(&ws_json_path, &json)?;
+    Ok(cfg)
+}
+
+fn phase_upstream_creates_cycle(phases: &[WorkspacePhase], target_id: &str, candidate_upstreams: &[String]) -> bool {
+    let up_map: HashMap<&str, Vec<&str>> = phases
+        .iter()
+        .map(|p| {
+            let ups = if p.id == target_id {
+                candidate_upstreams.iter().map(String::as_str).collect()
+            } else {
+                p.upstream_phase_ids.iter().map(String::as_str).collect()
+            };
+            (p.id.as_str(), ups)
+        })
+        .collect();
+
+    let mut stack: Vec<&str> = candidate_upstreams.iter().map(String::as_str).collect();
+    let mut visited = std::collections::HashSet::new();
+    while let Some(cur) = stack.pop() {
+        if cur == target_id {
+            return true;
+        }
+        if !visited.insert(cur) {
+            continue;
+        }
+        if let Some(prevs) = up_map.get(cur) {
+            stack.extend(prevs.iter().copied());
+        }
+    }
+    false
+}
+
+/// 新增或更新项目分期（阶段大框），原子写回 workspace.json
+pub fn upsert_workspace_phase(
+    root_path_str: &str,
+    input: UpsertPhaseInput,
+) -> Result<WorkspaceConfig, IoError> {
+    let root_path = PathBuf::from(root_path_str);
+    if !root_path.is_dir() {
+        return Err(IoError::InvalidWorkspace(root_path_str.to_string()));
+    }
+    let title = input.title.trim().to_string();
+    if title.is_empty() {
+        return Err(IoError::InvalidInput("阶段标题不能为空".to_string()));
+    }
+
+    let ws_json_path = root_path.join("workspace.json");
+    let mut cfg = match fs::read_to_string(&ws_json_path) {
+        Ok(raw) => serde_json::from_str::<WorkspaceConfig>(strip_utf8_bom(&raw))
+            .unwrap_or_else(|_| fallback_workspace_config(&root_path)),
+        Err(_) => fallback_workspace_config(&root_path),
+    };
+
+    let req_id = input
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let existing_idx = req_id
+        .as_ref()
+        .and_then(|id| cfg.phases.iter().position(|p| &p.id == id));
+
+    let phase_id = match req_id {
+        Some(id) => {
+            validate_node_id_chars(&id)?;
+            id
+        }
+        None => {
+            let max_num = cfg
+                .phases
+                .iter()
+                .filter_map(|p| p.id.strip_prefix("phase_").and_then(|s| s.parse::<u32>().ok()))
+                .max()
+                .unwrap_or(0);
+            let mut next = max_num + 1;
+            let mut candidate = format!("phase_{next}");
+            while cfg.phases.iter().any(|p| p.id == candidate) {
+                next += 1;
+                candidate = format!("phase_{next}");
+            }
+            candidate
+        }
+    };
+
+    let next_order = input.order.unwrap_or_else(|| {
+        if let Some(idx) = existing_idx {
+            cfg.phases[idx].order
+        } else {
+            cfg.phases.iter().map(|p| p.order).max().unwrap_or(0) + 1
+        }
+    });
+
+    let code = input
+        .code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if let Some(idx) = existing_idx {
+                cfg.phases[idx].code.clone()
+            } else {
+                format!("PHASE {:02}", next_order)
+            }
+        });
+
+    let valid_ids: std::collections::HashSet<String> =
+        cfg.phases.iter().map(|p| p.id.clone()).collect();
+    let upstreams: Vec<String> = dedupe_upstream_ids(&phase_id, input.upstream_phase_ids)
+        .into_iter()
+        .filter(|u| valid_ids.contains(u))
+        .collect();
+
+    if existing_idx.is_some() && phase_upstream_creates_cycle(&cfg.phases, &phase_id, &upstreams) {
+        return Err(IoError::InvalidInput("阶段前置依赖不能形成循环".to_string()));
+    }
+
+    let phase = WorkspacePhase {
+        id: phase_id.clone(),
+        code,
+        title,
+        summary: input.summary.trim().to_string(),
+        status: normalize_status_str(&input.status).to_string(),
+        order: next_order,
+        upstream_phase_ids: upstreams,
+    };
+
+    if let Some(idx) = existing_idx {
+        cfg.phases[idx] = phase;
+    } else {
+        cfg.phases.push(phase);
+    }
+
+    cfg.phases.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
+    cfg.updated_at = Utc::now().to_rfc3339();
+
+    let json = serde_json::to_string_pretty(&cfg)?;
+    atomic_write_string(&ws_json_path, &json)?;
+    Ok(cfg)
+}
+
+/// 删除指定阶段大框（绝不删除任何节点目录与产物文件），将阶段内节点安全迁移至目标阶段或取消分组
+pub fn delete_workspace_phase(
+    root_path_str: &str,
+    phase_id: &str,
+    move_nodes_to_phase_id: Option<String>,
+) -> Result<WorkspaceConfig, IoError> {
+    let trimmed_id = phase_id.trim();
+    validate_node_id_chars(trimmed_id)?;
+    let root_path = PathBuf::from(root_path_str);
+    if !root_path.is_dir() {
+        return Err(IoError::InvalidWorkspace(root_path_str.to_string()));
+    }
+
+    let ws_json_path = root_path.join("workspace.json");
+    let raw = fs::read_to_string(&ws_json_path)?;
+    let mut cfg = serde_json::from_str::<WorkspaceConfig>(strip_utf8_bom(&raw))?;
+
+    let prev_len = cfg.phases.len();
+    cfg.phases.retain(|p| p.id != trimmed_id);
+    if cfg.phases.len() == prev_len {
+        return Err(IoError::InvalidPath(format!("阶段不存在: {trimmed_id}")));
+    }
+
+    for p in &mut cfg.phases {
+        p.upstream_phase_ids.retain(|u| u != trimmed_id);
+    }
+
+    let move_target = move_nodes_to_phase_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != trimmed_id)
+        .filter(|s| cfg.phases.iter().any(|p| p.id == *s))
+        .map(str::to_string);
+
+    let nodes_dir = root_path.join("nodes");
+    if nodes_dir.is_dir() {
+        let now = Utc::now().to_rfc3339();
+        let all_nodes = load_all_node_metas(&nodes_dir);
+        for (folder_id, mut meta) in all_nodes {
+            if meta.phase_id.as_deref() == Some(trimmed_id) {
+                meta.phase_id = move_target.clone();
+                meta.updated_at = now.clone();
+                let _ = write_node_meta(&nodes_dir, &folder_id, &meta);
+            }
+        }
+    }
+
+    cfg.updated_at = Utc::now().to_rfc3339();
     let json = serde_json::to_string_pretty(&cfg)?;
     atomic_write_string(&ws_json_path, &json)?;
     Ok(cfg)
@@ -855,6 +1515,10 @@ pub fn create_workflow_node(
         .parent_id
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s != &node_id);
+    let phase_id = input
+        .phase_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let upstream_ids = dedupe_upstream_ids(&node_id, input.upstream_ids);
     let blocker_reason = input
         .blocker_reason
@@ -866,6 +1530,7 @@ pub fn create_workflow_node(
         title,
         status: status.clone(),
         parent_id,
+        phase_id,
         upstream_ids,
         is_merged_group: false,
         merged_child_ids: Vec::new(),
@@ -935,6 +1600,15 @@ pub fn update_workflow_node(
         .parent_id
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s != &input.id);
+    // 未传 phase_id（None）时保留原归属阶段；显式传 Some("") 则清空
+    if let Some(raw_phase) = input.phase_id {
+        let trimmed = raw_phase.trim();
+        meta.phase_id = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
     meta.upstream_ids = dedupe_upstream_ids(&input.id, input.upstream_ids);
     meta.distilled_summary = input.distilled_summary.trim().to_string();
     meta.blocker_reason = input
@@ -1346,12 +2020,15 @@ pub fn merge_workflow_nodes(
                 }
             };
 
+            let inherited_phase_id = source_refs.first().and_then(|n| n.phase_id.clone());
+
             fs::create_dir_all(nodes_dir.join(&candidate))?;
             let host = WorkflowNodeMeta {
                 id: candidate.clone(),
                 title,
                 status: status.clone(),
                 parent_id: inherited_parent,
+                phase_id: inherited_phase_id,
                 upstream_ids: Vec::new(),
                 is_merged_group: true,
                 merged_child_ids: Vec::new(),
@@ -1634,12 +2311,19 @@ pub fn reparent_workflow_node(
         }
     }
 
-    // 更新目标节点 parent_id（绝不移动或删除目录与文件）
+    // 更新目标节点 parent_id（绝不移动或删除目录与文件）；若新父节点有 phase_id 则同步对齐
+    let target_phase_id = normalized_new_parent
+        .as_ref()
+        .and_then(|pid| all_nodes.get(pid))
+        .and_then(|n| n.phase_id.clone());
     let mut moved_meta = all_nodes
         .get(&input.node_id)
         .cloned()
         .ok_or_else(|| IoError::InvalidPath(format!("无法读取节点: {}", input.node_id)))?;
     moved_meta.parent_id = normalized_new_parent.clone();
+    if target_phase_id.is_some() {
+        moved_meta.phase_id = target_phase_id;
+    }
     moved_meta.upstream_ids.retain(|u| u != &input.node_id);
     moved_meta.updated_at = now.clone();
     write_node_meta(&nodes_dir, &input.node_id, &moved_meta)?;
@@ -2239,6 +2923,74 @@ fn extract_bot_agent_id(json_text: &str, bot_name: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// 从 `orca bot list --json` 输出中提取本机可用 Bot 列表
+pub fn extract_local_orca_bots(json_text: &str) -> Vec<LocalOrcaBotInfo> {
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(json_text) else {
+        return Vec::new();
+    };
+    let Some(bots) = parsed
+        .get("result")
+        .and_then(|r| r.get("bots"))
+        .and_then(|v| v.as_array())
+    else {
+        return Vec::new();
+    };
+
+    let mut result = Vec::new();
+    for bot in bots {
+        let name = bot
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let id = bot
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or(&name)
+            .to_string();
+        let agent = bot
+            .get("agent")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let paused = bot.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+        let chat_count = bot
+            .get("chats")
+            .and_then(|c| c.get("count"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize;
+
+        result.push(LocalOrcaBotInfo {
+            id,
+            name,
+            agent,
+            paused,
+            chat_count,
+        });
+    }
+    result
+}
+
+/// 只读探测本机 Orca 中已配置的 Bot 列表（失败或未安装 CLI 时安全返回空列表）
+pub fn list_local_orca_bots(custom_orca_cli: Option<&str>) -> Vec<LocalOrcaBotInfo> {
+    let Some(cli_path) = resolve_orca_cli_path(custom_orca_cli) else {
+        return Vec::new();
+    };
+    match run_orca_cli(&cli_path, &["bot", "list", "--json"]) {
+        Ok(out) if out.status.success() => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            extract_local_orca_bots(&stdout)
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn extract_worktree_info(json_text: &str) -> Option<(String, String)> {
@@ -3114,6 +3866,7 @@ mod tests {
                 title: "节点 A".into(),
                 status: "in_progress".into(),
                 parent_id: None,
+                phase_id: None,
                 upstream_ids: vec![],
                 distilled_summary: "初始说明".into(),
                 blocker_reason: None,
@@ -3134,6 +3887,7 @@ mod tests {
                 title: "节点 B".into(),
                 status: "PLANNING".into(),
                 parent_id: Some("node_a".into()),
+                phase_id: None,
                 upstream_ids: vec!["node_a".into()],
                 distilled_summary: String::new(),
                 blocker_reason: None,
@@ -3151,6 +3905,7 @@ mod tests {
                 title: "节点 A（完成）".into(),
                 status: "DONE".into(),
                 parent_id: None,
+                phase_id: None,
                 upstream_ids: vec!["node_a".into()],
                 distilled_summary: "已完成".into(),
                 blocker_reason: None,
@@ -3208,6 +3963,7 @@ mod tests {
                 title: "卡点测试节点".into(),
                 status: "BLOCKED".into(),
                 parent_id: None,
+                phase_id: None,
                 upstream_ids: vec![],
                 distilled_summary: "等待数据表".into(),
                 blocker_reason: Some("等授权".into()),
@@ -3430,6 +4186,7 @@ mod tests {
             title: title.to_string(),
             status: status.to_string(),
             parent_id: parent_id.map(str::to_string),
+            phase_id: None,
             upstream_ids: Vec::new(),
             is_merged_group: false,
             merged_child_ids: Vec::new(),
@@ -3669,6 +4426,290 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("自身的子节点"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn upsert_and_delete_workspace_phase_preserves_nodes() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!("loomtree_phase_test_{nanos}"));
+        fs::create_dir_all(tmp.join("nodes")).unwrap();
+        let root_str = tmp.to_str().unwrap();
+
+        fs::write(
+            tmp.join("workspace.json"),
+            r#"{"id":"ws_phase","name":"分期测试","goal":"测试阶段增删改","globalAnchor":""}"#,
+        )
+        .unwrap();
+
+        // 1. 新增两个阶段（自动分配 phase_1 / phase_2 与 PHASE 01 / PHASE 02）
+        let cfg1 = upsert_workspace_phase(
+            root_str,
+            UpsertPhaseInput {
+                id: None,
+                code: None,
+                title: "一期 · 数据底座".into(),
+                summary: "底表盘点".into(),
+                status: "IN_PROGRESS".into(),
+                order: None,
+                upstream_phase_ids: vec![],
+            },
+        )
+        .unwrap();
+        assert_eq!(cfg1.phases.len(), 1);
+        assert_eq!(cfg1.phases[0].id, "phase_1");
+        assert_eq!(cfg1.phases[0].code, "PHASE 01");
+
+        let cfg2 = upsert_workspace_phase(
+            root_str,
+            UpsertPhaseInput {
+                id: None,
+                code: None,
+                title: "二期 · Agent 开发".into(),
+                summary: "智能体编排".into(),
+                status: "PLANNING".into(),
+                order: None,
+                upstream_phase_ids: vec!["phase_1".into()],
+            },
+        )
+        .unwrap();
+        assert_eq!(cfg2.phases.len(), 2);
+        assert_eq!(cfg2.phases[1].id, "phase_2");
+        assert_eq!(cfg2.phases[1].upstream_phase_ids, vec!["phase_1"]);
+
+        // 2. 在 phase_1 下建节点并校验 update_node 传 None 不覆盖 phase_id
+        let node = create_workflow_node(
+            root_str,
+            CreateNodeInput {
+                id: Some("node_p1".into()),
+                title: "底表整理".into(),
+                status: "DONE".into(),
+                parent_id: None,
+                phase_id: Some("phase_1".into()),
+                upstream_ids: vec![],
+                distilled_summary: "".into(),
+                blocker_reason: None,
+                initial_doc_name: Some("note.md".into()),
+                initial_doc_content: Some("hello".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(node.phase_id.as_deref(), Some("phase_1"));
+
+        let renamed = update_workflow_node(
+            root_str,
+            UpdateNodeInput {
+                id: "node_p1".into(),
+                title: "10张底表整理".into(),
+                status: "DONE".into(),
+                parent_id: None,
+                phase_id: None,
+                upstream_ids: vec![],
+                distilled_summary: "".into(),
+                blocker_reason: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(renamed.phase_id.as_deref(), Some("phase_1"));
+
+        // 3. 删除 phase_1 并迁移节点至 phase_2：节点与文档保留，phase_2 前置引用被清理
+        let cfg_after =
+            delete_workspace_phase(root_str, "phase_1", Some("phase_2".into())).unwrap();
+        assert_eq!(cfg_after.phases.len(), 1);
+        assert_eq!(cfg_after.phases[0].id, "phase_2");
+        assert!(cfg_after.phases[0].upstream_phase_ids.is_empty());
+
+        let snap = load_workspace(root_str).unwrap();
+        assert_eq!(snap.nodes.len(), 1);
+        assert_eq!(snap.nodes[0].phase_id.as_deref(), Some("phase_2"));
+        assert!(tmp.join("nodes").join("node_p1").join("note.md").is_file());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    fn make_temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("loomtree_{tag}_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn saved_projects_register_list_and_remove_without_deleting_files() {
+        let tmp = make_temp_dir("multi_projects_crud");
+        let state_file = tmp.join("app_state.json");
+        let ws_a = tmp.join("ws_alpha");
+        let ws_b = tmp.join("ws_beta");
+        fs::create_dir_all(&ws_a).unwrap();
+        fs::create_dir_all(&ws_b).unwrap();
+
+        // 模拟旧版单字段 app_state.json（向下兼容）
+        atomic_write_string(
+            &state_file,
+            &serde_json::json!({ "lastWorkspacePath": ws_a.to_string_lossy() }).to_string(),
+        )
+        .unwrap();
+
+        // 初始化 ws_a：2 个节点（含 1 个 DONE 与 1 个总览节点，总览节点不应计入进度）
+        atomic_write_string(
+            &ws_a.join("workspace.json"),
+            r#"{"id":"ws_a","name":"项目甲","goal":"目标甲","globalAnchor":"","overviewNodeId":"node_root","phases":[{"id":"p1","code":"PHASE 01","title":"一期","summary":"","status":"IN_PROGRESS","order":1,"upstreamPhaseIds":[]}]}"#,
+        )
+        .unwrap();
+        create_workflow_node(
+            ws_a.to_str().unwrap(),
+            CreateNodeInput {
+                id: Some("node_root".into()),
+                title: "总览".into(),
+                status: "IN_PROGRESS".into(),
+                parent_id: None,
+                phase_id: None,
+                upstream_ids: vec![],
+                distilled_summary: "".into(),
+                blocker_reason: None,
+                initial_doc_name: None,
+                initial_doc_content: None,
+            },
+        )
+        .unwrap();
+        create_workflow_node(
+            ws_a.to_str().unwrap(),
+            CreateNodeInput {
+                id: Some("node_a1".into()),
+                title: "已完成步骤".into(),
+                status: "DONE".into(),
+                parent_id: None,
+                phase_id: Some("p1".into()),
+                upstream_ids: vec![],
+                distilled_summary: "".into(),
+                blocker_reason: None,
+                initial_doc_name: None,
+                initial_doc_content: None,
+            },
+        )
+        .unwrap();
+
+        let listed = list_saved_projects(&state_file, ws_a.to_str());
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "项目甲");
+        assert_eq!(listed[0].phase_count, 1);
+        assert_eq!(listed[0].node_count, 1);
+        assert_eq!(listed[0].done_node_count, 1);
+        assert!(listed[0].is_current);
+
+        // 注册第二个项目
+        let listed2 = register_saved_project(&state_file, ws_b.to_str().unwrap()).unwrap();
+        assert_eq!(listed2.len(), 2);
+        assert_eq!(listed2[0].path, ws_b.to_string_lossy());
+        assert!(listed2[0].is_current);
+
+        // 仅从列表移除 ws_b，绝不能删除磁盘目录
+        let remaining =
+            remove_saved_project(&state_file, ws_b.to_str().unwrap(), ws_a.to_str()).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].path, ws_a.to_string_lossy());
+        assert!(ws_b.is_dir());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn create_new_workspace_initializes_structure_and_blocks_overwrite() {
+        let tmp = make_temp_dir("create_new_ws");
+        let state_file = tmp.join("app_state.json");
+        let ws_dir = tmp.join("brand_new_project");
+
+        let created_path = create_new_workspace(
+            &state_file,
+            CreateWorkspaceInput {
+                target_dir: ws_dir.to_string_lossy().to_string(),
+                name: "新项目架构".into(),
+                goal: "验证空白工作区初始化".into(),
+                global_anchor: "绝不覆盖已有目录".into(),
+                first_phase_title: Some("一期 · 骨架搭建".into()),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(PathBuf::from(&created_path), ws_dir);
+        assert!(ws_dir.join("workspace.json").is_file());
+        assert!(ws_dir.join("roadmap.md").is_file());
+        assert!(ws_dir.join("todos.md").is_file());
+        assert!(ws_dir.join("knowledge_board.md").is_file());
+        assert!(ws_dir.join("nodes").is_dir());
+
+        let snap = load_workspace(&created_path).unwrap();
+        assert_eq!(snap.config.name, "新项目架构");
+        assert_eq!(snap.config.phases.len(), 1);
+        assert_eq!(snap.config.phases[0].title, "一期 · 骨架搭建");
+
+        // 再次对已有 workspace.json 的目录执行创建应被拒绝
+        let err = create_new_workspace(
+            &state_file,
+            CreateWorkspaceInput {
+                target_dir: ws_dir.to_string_lossy().to_string(),
+                name: "覆盖尝试".into(),
+                goal: "".into(),
+                global_anchor: "".into(),
+                first_phase_title: None,
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("workspace.json"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn extract_local_orca_bots_parses_standard_json() {
+        let sample = r#"{
+            "ok": true,
+            "result": {
+                "bots": [
+                    { "id": "b1", "name": "alpha-bot", "agent": "antigravity", "paused": false, "chats": { "count": 4, "home": true } },
+                    { "id": "b2", "name": "beta-reviewer", "agent": "claude", "paused": true, "chats": { "count": 0, "home": false } }
+                ]
+            }
+        }"#;
+        let bots = extract_local_orca_bots(sample);
+        assert_eq!(bots.len(), 2);
+        assert_eq!(bots[0].name, "alpha-bot");
+        assert_eq!(bots[0].chat_count, 4);
+        assert!(!bots[0].paused);
+        assert_eq!(bots[1].name, "beta-reviewer");
+        assert_eq!(bots[1].agent, "claude");
+        assert!(bots[1].paused);
+        assert!(extract_local_orca_bots("{invalid json").is_empty());
+    }
+
+    #[test]
+    fn save_last_workspace_path_preserves_existing_projects_and_dedups() {
+        let tmp = make_temp_dir("save_last_dedup");
+        let state_file = tmp.join("app_state.json");
+        let p1 = tmp.join("proj_1");
+        let p2 = tmp.join("proj_2");
+        fs::create_dir_all(&p1).unwrap();
+        fs::create_dir_all(&p2).unwrap();
+
+        save_last_workspace_path(&state_file, p1.to_str().unwrap()).unwrap();
+        save_last_workspace_path(&state_file, p2.to_str().unwrap()).unwrap();
+        // 再次保存 p1（带尾斜杠），应去重且保留 p2
+        let p1_with_slash = format!("{}\\", p1.to_string_lossy());
+        save_last_workspace_path(&state_file, &p1_with_slash).unwrap();
+
+        let state = load_app_state(&state_file);
+        assert_eq!(state.projects.len(), 2);
+        assert_eq!(
+            state.last_workspace_path.as_deref(),
+            Some(p1_with_slash.as_str())
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }

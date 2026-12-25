@@ -9,6 +9,8 @@ import { LeftNodeDrawer } from "@/components/layout/LeftNodeDrawer";
 import { WorkflowCanvas } from "@/components/canvas/WorkflowCanvas";
 import { NodeEditorModal } from "@/components/modals/NodeEditorModal";
 import { NodeMergeModal } from "@/components/modals/NodeMergeModal";
+import { PhaseEditorModal } from "@/components/modals/PhaseEditorModal";
+import { ProjectSwitcherModal } from "@/components/modals/ProjectSwitcherModal";
 import { SettingsModal } from "@/components/modals/SettingsModal";
 import { UpdatePromptModal } from "@/components/modals/UpdatePromptModal";
 
@@ -20,6 +22,7 @@ export function App() {
   const dismissError = useWorkspaceStore((s) => s.dismissError);
   const lastSyncToast = useWorkspaceStore((s) => s.lastSyncToast);
   const dismissSyncToast = useWorkspaceStore((s) => s.dismissSyncToast);
+  const openProjectSwitcher = useWorkspaceStore((s) => s.openProjectSwitcher);
   const browseAndOpenWorkspace = useWorkspaceStore(
     (s) => s.browseAndOpenWorkspace
   );
@@ -47,21 +50,32 @@ export function App() {
     };
   }, [bootstrap]);
 
-  // 全局 Ctrl+, / Cmd+, 开关设置画板（聚焦表单控件时不拦截）
+  // 全局快捷键：Ctrl+, 开关设置画板；F5 / Ctrl+R 原地无白屏刷新工作区与脚本
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key !== ",") return;
       const target = e.target as HTMLElement | null;
-      if (
+      const inEditable = Boolean(
         target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable ||
-          target.closest("[contenteditable='true']"))
-      ) {
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable ||
+            target.closest("[contenteditable='true']"))
+      );
+      if (inEditable) return;
+
+      const isRefreshKey =
+        e.key === "F5" ||
+        ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "r");
+      if (isRefreshKey) {
+        const ws = useWorkspaceStore.getState();
+        if (!ws.workspacePath) return;
+        e.preventDefault();
+        void ws.reloadWorkspace(undefined, { manual: true });
         return;
       }
+
+      if (!(e.ctrlKey || e.metaKey) || e.key !== ",") return;
       e.preventDefault();
       const store = useSettingsStore.getState();
       if (store.settingsModalOpen) {
@@ -181,18 +195,32 @@ export function App() {
             </p>
           </div>
           {isTauri && (
-            <button
-              type="button"
-              onClick={() => void browseAndOpenWorkspace()}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-92"
-              style={{
-                backgroundColor: "var(--prism-accent)",
-                color: "var(--prism-accent-fg)",
-              }}
-            >
-              <FolderOpen className="h-4 w-4" aria-hidden="true" />
-              <span>选择共享工作区文件夹</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={openProjectSwitcher}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-92"
+                style={{
+                  backgroundColor: "var(--prism-accent)",
+                  color: "var(--prism-accent-fg)",
+                }}
+              >
+                <FolderOpen className="h-4 w-4" aria-hidden="true" />
+                <span>打开项目管理 / 新建项目</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void browseAndOpenWorkspace()}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border px-4 py-2 text-xs font-medium transition-colors hover:opacity-90"
+                style={{
+                  borderColor: "var(--prism-border-default)",
+                  backgroundColor: "var(--prism-bg-card)",
+                  color: "var(--prism-text-primary)",
+                }}
+              >
+                <span>直接选择已有目录</span>
+              </button>
+            </div>
           )}
         </main>
       )}
@@ -230,6 +258,8 @@ export function App() {
 
       <NodeEditorModal />
       <NodeMergeModal />
+      <PhaseEditorModal />
+      <ProjectSwitcherModal />
       <SettingsModal />
       <UpdatePromptModal />
     </div>
