@@ -63,6 +63,10 @@ import {
   glideIndicator,
 } from "@/utils/springMotion";
 import {
+  extractPrimaryEdgeTitle,
+  formatEdgeAriaLabel,
+} from "@/utils/edgeLabel";
+import {
   CustomNode,
   type WorkflowFlowNode,
   type WorkflowNodeData,
@@ -159,11 +163,16 @@ function buildCombinedEdges(
       const key = `${predId}->${node.id}`;
       if (dedupe.has(key)) continue;
       dedupe.add(key);
+      const sourceLabel = extractPrimaryEdgeTitle(
+        nodeById.get(predId)?.title ?? "",
+        predId
+      );
+      const targetLabel = extractPrimaryEdgeTitle(node.title, node.id);
       const hoverMeta: EdgeHoverMeta = {
         statusLabel,
         statusHex,
-        sourceLabel: nodeById.get(predId)?.title ?? predId,
-        targetLabel: node.title,
+        sourceLabel,
+        targetLabel,
         edgeKind: "flow",
       };
       edges.push({
@@ -175,6 +184,7 @@ function buildCombinedEdges(
         type: "smoothstep",
         animated: isActive,
         interactionWidth: 22,
+        ariaLabel: formatEdgeAriaLabel(statusLabel, sourceLabel, targetLabel),
         data: { hoverMeta },
         style: {
           stroke: statusHex,
@@ -199,12 +209,16 @@ function buildCombinedEdges(
     const statusHex = statusMeta?.hex ?? "#7a8396";
     const statusLabel = statusMeta?.label ?? "未开始";
     const isExiting = exitingHostSet.has(layout.hostId);
+    const sourceLabel = extractPrimaryEdgeTitle(
+      nodeById.get(layout.immediateParentId)?.title ?? "",
+      layout.immediateParentId
+    );
+    const targetLabel = extractPrimaryEdgeTitle(stepMeta.title, stepMeta.id);
     const hoverMeta: EdgeHoverMeta = {
       statusLabel,
       statusHex,
-      sourceLabel:
-        nodeById.get(layout.immediateParentId)?.title ?? layout.immediateParentId,
-      targetLabel: stepMeta.title,
+      sourceLabel,
+      targetLabel,
       edgeKind: "step",
     };
     edges.push({
@@ -215,6 +229,7 @@ function buildCombinedEdges(
       targetHandle: "left",
       type: "default",
       interactionWidth: 20,
+      ariaLabel: formatEdgeAriaLabel(statusLabel, sourceLabel, targetLabel),
       data: { hoverMeta },
       className: isExiting
         ? "loom-step-edge loom-step-edge-exiting"
@@ -363,7 +378,7 @@ function WorkflowCanvasInner() {
     if (!rect) return;
     const rawX = clientX - rect.left;
     const rawY = clientY - rect.top;
-    const clampedX = Math.min(Math.max(rawX, 110), Math.max(110, rect.width - 110));
+    const clampedX = Math.min(Math.max(rawX, 140), Math.max(140, rect.width - 140));
     const clampedY = Math.min(Math.max(rawY, 56), Math.max(56, rect.height - 16));
     hoverEdgePosRef.current = { x: clampedX, y: clampedY };
     if (edgeTooltipRef.current) {
@@ -1115,15 +1130,21 @@ function WorkflowCanvasInner() {
           NODE_STATUS_META[targetPhase?.status ?? "PLANNING"];
         const statusHex = statusMeta?.hex ?? "#6b93ff";
         const isActive = targetPhase?.status === "IN_PROGRESS";
+        const statusLabel = e.fromHero
+          ? "阶段入口"
+          : statusMeta?.label ?? "规划中";
+        const sourceLabel = e.fromHero
+          ? extractPrimaryEdgeTitle(snapshot?.config.name ?? "", "项目总览")
+          : extractPrimaryEdgeTitle(sourcePhase?.title ?? "", e.source);
+        const targetLabel = extractPrimaryEdgeTitle(
+          targetPhase?.title ?? "",
+          e.target
+        );
         const hoverMeta: EdgeHoverMeta = {
-          statusLabel: e.fromHero
-            ? "阶段入口"
-            : statusMeta?.label ?? "规划中",
+          statusLabel,
           statusHex: e.fromHero ? "var(--prism-accent)" : statusHex,
-          sourceLabel: e.fromHero
-            ? snapshot?.config.name ?? "项目总览"
-            : sourcePhase?.title ?? e.source,
-          targetLabel: targetPhase?.title ?? e.target,
+          sourceLabel,
+          targetLabel,
           edgeKind: e.fromHero ? "overview" : "phase",
         };
         return {
@@ -1135,6 +1156,7 @@ function WorkflowCanvasInner() {
           type: "smoothstep",
           animated: isActive,
           interactionWidth: 22,
+          ariaLabel: formatEdgeAriaLabel(statusLabel, sourceLabel, targetLabel),
           data: { hoverMeta },
           style: {
             stroke: e.fromHero ? "var(--prism-accent)" : statusHex,
@@ -1823,7 +1845,7 @@ function WorkflowCanvasInner() {
         <div
           ref={edgeTooltipRef}
           role="tooltip"
-          className="pointer-events-none absolute left-0 top-0 z-40 flex max-w-[360px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] backdrop-blur-md"
+          className="pointer-events-none absolute left-0 top-0 z-40 flex max-w-[460px] items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] backdrop-blur-md"
           style={{
             borderColor: "var(--prism-border-strong)",
             backgroundColor: "var(--prism-bg-popover)",
@@ -1844,7 +1866,7 @@ function WorkflowCanvasInner() {
           </span>
           <span style={{ color: "var(--prism-text-muted)" }}>·</span>
           <span
-            className="max-w-[115px] truncate"
+            className="min-w-0 max-w-[180px] truncate"
             style={{ color: "var(--prism-text-secondary)" }}
           >
             {hoveredEdge.meta.sourceLabel}
@@ -1856,7 +1878,7 @@ function WorkflowCanvasInner() {
             →
           </span>
           <span
-            className="max-w-[115px] truncate"
+            className="min-w-0 max-w-[180px] truncate"
             style={{ color: "var(--prism-text-secondary)" }}
           >
             {hoveredEdge.meta.targetLabel}

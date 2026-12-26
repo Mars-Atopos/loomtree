@@ -1,6 +1,6 @@
 [package]
 name = "loomtree"
-version = "0.4.0"
+version = "0.4.1"
 description = "LoomTree — Progressive composite graph local-first workflow desktop app"
 authors = ["LoomTree Contributors"]
 edition = "2021"
