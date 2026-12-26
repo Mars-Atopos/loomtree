@@ -1,0 +1,19 @@
+id: node_p1_05_project_chat
+title: "右侧「项目对话」三通道面板与推理强度控制（v0.3.0）"
+status: DONE
+parentId: null
+phaseId: phase_1
+upstreamIds:
+  - node_p1_04_phases_multi
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "移除顶栏低频搜索框，改为右侧滑出「项目对话」三通道面板（Orca 独立会话 / Orca Bot / OpenAI 兼容 API），已通过签名发版 v0.3.0。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 项目对话三通道设计与 v0.3.0 发版说明
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T00:00:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-26T02:00:00+08:00"

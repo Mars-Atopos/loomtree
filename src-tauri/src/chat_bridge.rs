@@ -31,6 +31,8 @@ pub struct OpenAiChatRequestInput {
     pub messages: Vec<OpenAiChatMessage>,
     #[serde(default = "default_true")]
     pub include_workspace_brief: bool,
+    #[serde(default = "default_true")]
+    pub include_persona: bool,
 }
 
 fn normalize_reasoning_effort(raw: Option<&str>) -> Option<&'static str> {
@@ -129,9 +131,24 @@ fn format_http_error(status: reqwest::StatusCode, body_text: &str) -> String {
     }
 }
 
-/// 通过 OpenAI 兼容协议发起对话，可选自动注入当前工作区摘要 `.loomtree/agent_brief.md`
+pub fn compose_openai_system_prompt(brief_text: &str, persona_prompt: Option<&str>) -> String {
+    let base = if brief_text.trim().is_empty() {
+        "你是 LoomTree 项目助手，请用简体中文简洁回答用户关于项目规划与工作流拆解的问题。当前通过纯 OpenAI 兼容接口对话，无法直接修改用户本地文件；如用户需要自动改写项目文件，请建议切换至 Orca 会话通道。".to_string()
+    } else {
+        format!(
+            "你是 LoomTree 项目助手，请用简体中文基于以下当前工作区摘要回答问题。注意：当前通过纯 OpenAI 兼容接口对话，无法直接读写用户本地文件；如用户要求直接修改画布节点、文档或待办，请给出可执行修改建议并提示用户切换到 Orca 会话通道自动执行。\n\n{brief_text}"
+        )
+    };
+    match persona_prompt.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(persona) => format!("{base}\n\n---\n{persona}"),
+        None => base,
+    }
+}
+
+/// 通过 OpenAI 兼容协议发起对话，可选自动注入当前工作区摘要 `.loomtree/agent_brief.md` 与个人口径约束
 pub async fn send_openai_chat_message(
     secret_file: &Path,
+    persona_prompt: Option<&str>,
     input: OpenAiChatRequestInput,
 ) -> Result<OpenAiChatResponse, String> {
     let endpoint = build_openai_completions_url(&input.base_url)?;
@@ -153,27 +170,31 @@ pub async fn send_openai_chat_message(
     }
 
     let mut outbound_messages: Vec<serde_json::Value> = Vec::new();
-    if input.include_workspace_brief {
+    let trimmed_persona = persona_prompt.map(str::trim).filter(|s| !s.is_empty());
+    if input.include_workspace_brief || (input.include_persona && trimmed_persona.is_some()) {
         let mut brief_text = String::new();
-        if let Some(root) = input
-            .root_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if let Ok(status) = get_workspace_sync_status(root) {
-                if let Ok(raw) = fs::read_to_string(&status.brief_path) {
-                    brief_text = raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string();
+        if input.include_workspace_brief {
+            if let Some(root) = input
+                .root_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if let Ok(status) = get_workspace_sync_status(root) {
+                    if let Ok(raw) = fs::read_to_string(&status.brief_path) {
+                        brief_text = raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string();
+                    }
                 }
             }
         }
-        let sys_prompt = if brief_text.trim().is_empty() {
-            "你是 LoomTree 项目助手，请用简体中文简洁回答用户关于项目规划与工作流拆解的问题。当前通过纯 OpenAI 兼容接口对话，无法直接修改用户本地文件；如用户需要自动改写项目文件，请建议切换至 Orca 会话通道。".to_string()
-        } else {
-            format!(
-                "你是 LoomTree 项目助手，请用简体中文基于以下当前工作区摘要回答问题。注意：当前通过纯 OpenAI 兼容接口对话，无法直接读写用户本地文件；如用户要求直接修改画布节点、文档或待办，请给出可执行修改建议并提示用户切换到 Orca 会话通道自动执行。\n\n{brief_text}"
-            )
-        };
+        let sys_prompt = compose_openai_system_prompt(
+            &brief_text,
+            if input.include_persona {
+                trimmed_persona
+            } else {
+                None
+            },
+        );
         outbound_messages.push(serde_json::json!({
             "role": "system",
             "content": sys_prompt,
@@ -294,6 +315,18 @@ mod tests {
         assert_eq!(normalize_reasoning_effort(Some("medium")), Some("medium"));
         assert_eq!(normalize_reasoning_effort(Some("high")), Some("high"));
         assert_eq!(normalize_reasoning_effort(Some("xhigh")), Some("xhigh"));
+    }
+
+    #[test]
+    fn compose_openai_system_prompt_injects_persona_cleanly() {
+        let without = compose_openai_system_prompt("项目摘要A", None);
+        assert!(without.contains("项目摘要A"));
+        assert!(!without.contains("---"));
+
+        let with = compose_openai_system_prompt("", Some("【个人工作口径与表达约束（务必遵守）】\n- 少用黑话"));
+        assert!(with.contains("LoomTree 项目助手"));
+        assert!(with.contains("【个人工作口径与表达约束（务必遵守）】"));
+        assert!(with.contains("少用黑话"));
     }
 
     #[test]

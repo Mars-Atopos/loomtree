@@ -1,0 +1,18 @@
+id: node_p3_03_share_plugins
+title: "脱敏项目分享包与 SPEC §8 插件生态"
+status: PLANNING
+parentId: null
+phaseId: phase_3
+upstreamIds:
+  - node_p3_02_cross_patrol
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "远景规划：设计可安全分享的脱敏项目归档包格式，并逐步开放自定义渲染器与本地桥接插件插槽。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 分享包与插件插槽规划
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T10:20:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"

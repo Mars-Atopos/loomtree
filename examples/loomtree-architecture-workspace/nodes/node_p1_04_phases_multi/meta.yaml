@@ -1,0 +1,19 @@
+id: node_p1_04_phases_multi
+title: "双层分期钻取、多项目切换与签名发版（v0.1.0 → v0.2.0）"
+status: DONE
+parentId: null
+phaseId: phase_1
+upstreamIds:
+  - node_p1_03_canvas
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "上线 L0 项目总览与 L1 分期下钻、多项目管理、本机 Bot 透明探测，以及 GitHub Actions Ed25519 签名在线自动更新。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 分期架构与签名发版说明
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-25T14:00:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-25T23:30:00+08:00"

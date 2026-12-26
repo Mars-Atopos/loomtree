@@ -6,6 +6,7 @@ import {
   EyeOff,
   Folder,
   GitBranch,
+  Inbox,
   LayoutGrid,
   MessageSquareText,
   Palette,
@@ -22,6 +23,7 @@ import {
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import { PRISM_THEMES, useThemeStore } from "@/store/useThemeStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { useInboxStore } from "@/store/useInboxStore";
 import { useUpdaterStore } from "@/store/useUpdaterStore";
 import { PrismRimOverlay } from "@/components/effects/PrismRimOverlay";
 import { glideIndicator } from "@/utils/springMotion";
@@ -39,6 +41,12 @@ export function TopBar() {
   const isEditMode = canvasMode === "edit";
   const chatPanelOpen = useWorkspaceStore((s) => s.chatPanelOpen);
   const toggleChatPanel = useWorkspaceStore((s) => s.toggleChatPanel);
+  const inboxPanelOpen = useInboxStore((s) => s.inboxPanelOpen);
+  const toggleInboxPanel = useInboxStore((s) => s.toggleInboxPanel);
+  const closeInboxPanel = useInboxStore((s) => s.closeInboxPanel);
+  const pendingDraftCount = useInboxStore(
+    (s) => s.drafts.filter((d) => d.status === "pending").length
+  );
 
   const projectSwitcherOpen = useWorkspaceStore((s) => s.projectSwitcherOpen);
   const openProjectSwitcher = useWorkspaceStore((s) => s.openProjectSwitcher);
@@ -326,7 +334,55 @@ export function TopBar() {
         {snapshot && (
           <button
             type="button"
-            onClick={toggleChatPanel}
+            onClick={toggleInboxPanel}
+            aria-expanded={inboxPanelOpen}
+            aria-label={
+              pendingDraftCount > 0
+                ? `打开收件箱（${pendingDraftCount} 份待审合稿）`
+                : "打开收件箱"
+            }
+            title="打开收件箱与待审合稿（支持拖拽文件入窗）"
+            className="relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors hover:opacity-90"
+            style={{
+              borderColor: inboxPanelOpen
+                ? "var(--prism-accent-border)"
+                : pendingDraftCount > 0
+                  ? "var(--prism-accent-border)"
+                  : "var(--prism-border-default)",
+              backgroundColor: inboxPanelOpen
+                ? "var(--prism-accent-soft)"
+                : pendingDraftCount > 0
+                  ? "var(--prism-accent-soft)"
+                  : "var(--prism-bg-card)",
+              color:
+                inboxPanelOpen || pendingDraftCount > 0
+                  ? "var(--prism-accent-text)"
+                  : "var(--prism-text-secondary)",
+            }}
+          >
+            <Inbox className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>收件箱</span>
+            {pendingDraftCount > 0 && (
+              <span
+                className="font-mono-heading inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold"
+                style={{
+                  backgroundColor: "var(--prism-accent)",
+                  color: "var(--prism-accent-fg)",
+                }}
+              >
+                {pendingDraftCount > 99 ? "99+" : pendingDraftCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        {snapshot && (
+          <button
+            type="button"
+            onClick={() => {
+              if (!chatPanelOpen) closeInboxPanel();
+              toggleChatPanel();
+            }}
             aria-expanded={chatPanelOpen}
             aria-label={chatPanelOpen ? "收起项目 AI 对话面板" : "打开项目 AI 对话面板"}
             title={chatBtnTitle}

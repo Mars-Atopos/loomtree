@@ -1,0 +1,18 @@
+id: node_p1_05a_agent_controls
+title: "本机 Orca Agents/Bots 动态探测与推理强度透传"
+status: DONE
+parentId: node_p1_05_project_chat
+phaseId: phase_1
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "在项目对话面板内动态列出本机可用 Agents/Bots 与模型，支持按项目调节推理强度（Effort）并真实透传到请求或 Orca 会话。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: Agent 选择与推理强度控制说明
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T00:30:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-26T02:00:00+08:00"

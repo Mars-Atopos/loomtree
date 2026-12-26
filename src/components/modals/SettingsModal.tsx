@@ -5,12 +5,16 @@ import {
   Bot,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Download,
+  FileCode2,
   FolderCog,
   FolderOpen,
   HardDrive,
   KeyRound,
   Palette,
+  Plus,
   RefreshCw,
   RotateCcw,
   Send,
@@ -18,6 +22,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  UserCheck,
   X,
 } from "lucide-react";
 import { PRISM_THEMES, useThemeStore } from "@/store/useThemeStore";
@@ -31,19 +36,24 @@ import { useUpdaterStore } from "@/store/useUpdaterStore";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import {
   clearOpenAiApiKeyApi,
+  configureGlobalInboxWatcherApi,
+  exportPersonaSkillApi,
   hasOpenAiApiKeyApi,
   inspectWorkspaceTrashApi,
   isTauriRuntime,
   listLocalOrcaBotsApi,
   pickDirectoryWithTitle,
+  previewPersonaSkillMarkdownApi,
   saveOpenAiApiKeyApi,
 } from "@/services/tauriApi";
+import { usePersonaStore } from "@/store/usePersonaStore";
 import type {
   LocalOrcaBotInfo,
   SyncSessionStrategy,
   TrashSummary,
 } from "@/types/schema";
 import { PrismRimOverlay } from "@/components/effects/PrismRimOverlay";
+import { AutopilotHostingCard } from "@/components/modals/AutopilotHostingCard";
 import { glideIndicator, springAnimate } from "@/utils/springMotion";
 import type { CanvasInputMode } from "@/hooks/useCanvasGestures";
 
@@ -63,8 +73,9 @@ const NAV_ITEMS: NavItem[] = [
   { id: "canvas", label: "画布与触摸板", desc: "手势与灵敏度", icon: SlidersHorizontal },
   { id: "storage", label: "工作区与存储", desc: "目录、缓存与回收站", icon: HardDrive },
   { id: "sync", label: "Orca 同步", desc: "独立会话与复用策略", icon: Bot },
+  { id: "persona", label: "数字分身", desc: "口径、禁黑话与工作法", icon: UserCheck },
   { id: "updates", label: "软件更新", desc: "版本检查与更新源", icon: Download },
-  { id: "api", label: "API 与模型", desc: "接入骨架（预留）", icon: KeyRound, badge: "预留" },
+  { id: "api", label: "API 与模型", desc: "OpenAI 兼容与密钥", icon: KeyRound },
   { id: "plugins", label: "插件扩展", desc: "SPEC §8 插槽（预留）", icon: Blocks, badge: "预留" },
 ];
 
@@ -1720,6 +1731,8 @@ export function SettingsModal() {
               </div>
             )}
 
+            {activeTab === "persona" && <PersonaSettingsPane />}
+
             {activeTab === "updates" && (
               <div className="flex flex-col gap-3">
                 <SectionHeading
@@ -2284,6 +2297,1145 @@ export function SettingsModal() {
             </button>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+const SKILL_NAME_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
+
+function PersonaSettingsPane() {
+  const profile = usePersonaStore((s) => s.profile);
+  const saving = usePersonaStore((s) => s.saving);
+  const saveError = usePersonaStore((s) => s.saveError);
+  const updateProfile = usePersonaStore((s) => s.updateProfile);
+  const setProfileDirect = usePersonaStore((s) => s.setProfileDirect);
+  const saveNow = usePersonaStore((s) => s.saveNow);
+  const promoteCandidate = usePersonaStore((s) => s.promoteCandidate);
+  const dismissCandidate = usePersonaStore((s) => s.dismissCandidate);
+
+  const storageCfg = useSettingsStore((s) => s.storage);
+  const updateStorage = useSettingsStore((s) => s.updateStorage);
+  const [globalInboxNotice, setGlobalInboxNotice] = useState<string | null>(null);
+
+  const [newAvoid, setNewAvoid] = useState("");
+  const [newPrefer, setNewPrefer] = useState("");
+  const [newNote, setNewNote] = useState("");
+  const [lexError, setLexError] = useState<string | null>(null);
+
+  const [newMethod, setNewMethod] = useState("");
+  const [newReport, setNewReport] = useState("");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewText, setPreviewText] = useState("");
+  const [previewBusy, setPreviewBusy] = useState(false);
+
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportNotice, setExportNotice] = useState<{
+    ok: boolean;
+    text: string;
+    detail?: string;
+  } | null>(null);
+
+  const skillNameNormalized = profile.skillExport.skillName.trim().toLowerCase();
+  const skillNameValid = SKILL_NAME_RE.test(skillNameNormalized);
+
+  const handleAddLexicon = () => {
+    const avoid = newAvoid.trim();
+    const prefer = newPrefer.trim();
+    const note = newNote.trim();
+    if (!avoid && !prefer) {
+      setLexError("至少填写“禁用词/缩写”或“改用大白话”其中一项");
+      return;
+    }
+    setLexError(null);
+    updateProfile((prev) => ({
+      ...prev,
+      lexiconRules: [
+        ...prev.lexiconRules,
+        { id: `lex-${Date.now()}`, avoid, prefer, note },
+      ],
+    }));
+    setNewAvoid("");
+    setNewPrefer("");
+    setNewNote("");
+  };
+
+  const handleAddRule = (kind: "method" | "report") => {
+    const raw = (kind === "method" ? newMethod : newReport).trim();
+    if (!raw) return;
+    const item = { id: `${kind}-${Date.now()}`, text: raw, enabled: true };
+    updateProfile((prev) =>
+      kind === "method"
+        ? { ...prev, methodRules: [...prev.methodRules, item] }
+        : { ...prev, reportStyleRules: [...prev.reportStyleRules, item] }
+    );
+    if (kind === "method") setNewMethod("");
+    else setNewReport("");
+  };
+
+  const handlePickSkillsRoot = async () => {
+    const picked = await pickDirectoryWithTitle("选择本机 Skills 根目录");
+    if (!picked) return;
+    setExportNotice(null);
+    updateProfile((prev) => ({
+      ...prev,
+      skillExport: { ...prev.skillExport, skillsRootDir: picked },
+    }));
+  };
+
+  const handleTogglePreview = async () => {
+    if (previewOpen) {
+      setPreviewOpen(false);
+      return;
+    }
+    setPreviewBusy(true);
+    setExportNotice(null);
+    try {
+      const md = await previewPersonaSkillMarkdownApi(profile);
+      setPreviewText(md);
+      setPreviewOpen(true);
+    } catch (err) {
+      setExportNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
+  const handleExportSkill = async () => {
+    if (!skillNameValid) {
+      setExportNotice({
+        ok: false,
+        text: "Skill 名称仅支持 2~48 位小写字母、数字、'-' 与 '_'，且不能以 '-' 或 '.' 开头",
+      });
+      return;
+    }
+    if (!profile.skillExport.skillsRootDir.trim()) {
+      setExportNotice({
+        ok: false,
+        text: "请先选择本机 Skills 根目录",
+      });
+      return;
+    }
+    setExportBusy(true);
+    setExportNotice(null);
+    try {
+      const savedProfile = (await saveNow()) ?? profile;
+      const res = await exportPersonaSkillApi(savedProfile);
+      setProfileDirect({
+        ...savedProfile,
+        skillExport: {
+          ...savedProfile.skillExport,
+          lastExportedAt: res.exportedAt,
+          lastExportedPath: res.skillFilePath,
+        },
+      });
+      const details: string[] = [];
+      if (res.registryMessage) details.push(res.registryMessage);
+      if (res.syncScriptExecuted && res.syncScriptOutput) {
+        details.push(`挂载脚本输出：${res.syncScriptOutput}`);
+      }
+      setExportNotice({
+        ok: true,
+        text: `已写入 ${res.skillFilePath}`,
+        detail: details.length > 0 ? details.join(" · ") : undefined,
+      });
+    } catch (err) {
+      setExportNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3
+            className="m-0 text-sm font-semibold"
+            style={{ color: "var(--prism-text-primary)" }}
+          >
+            数字分身 · 个人口径与工作法
+          </h3>
+          <p
+            className="m-0 mt-1 text-[11.5px] leading-relaxed"
+            style={{ color: "var(--prism-text-muted)" }}
+          >
+            跨项目复用你的去黑话词表、判断红线与汇报风格。自动保存在本机应用目录，不会写入任何项目工作区或 Git 仓库。
+          </p>
+        </div>
+        <span
+          className="mt-0.5 shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px]"
+          style={{
+            borderColor: saveError
+              ? "var(--prism-st-blocked-bd)"
+              : "var(--prism-border-subtle)",
+            backgroundColor: saveError
+              ? "var(--prism-st-blocked-bg)"
+              : "var(--prism-bg-pill)",
+            color: saveError
+              ? "var(--prism-st-blocked-fg)"
+              : "var(--prism-text-muted)",
+          }}
+        >
+          {saveError ? `保存失败：${saveError}` : saving ? "正在保存..." : "已自动保存至本机"}
+        </span>
+      </div>
+
+      <ToggleRow
+        label="对话与后续归档自动应用个人口径"
+        description="开启后，右侧「项目对话」发出每条消息时都会携带这份精炼约束；可随时在对话输入框上方临时切换本轮开关。"
+        checked={profile.enabled}
+        onChange={(next) => updateProfile((prev) => ({ ...prev, enabled: next }))}
+      />
+
+      {/* 角色与定位 */}
+      <div
+        className="grid grid-cols-1 gap-2.5 rounded-xl border p-3.5 sm:grid-cols-2"
+        style={{
+          borderColor: "var(--prism-border-subtle)",
+          backgroundColor: "var(--prism-bg-card)",
+        }}
+      >
+        <label className="flex flex-col gap-1">
+          <span
+            className="text-[11px] font-medium"
+            style={{ color: "var(--prism-text-secondary)" }}
+          >
+            档案名称
+          </span>
+          <input
+            type="text"
+            value={profile.displayName}
+            onChange={(e) =>
+              updateProfile((prev) => ({ ...prev, displayName: e.target.value }))
+            }
+            placeholder="例如：个人工作口径"
+            className="prism-input h-8 px-2.5 text-xs"
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span
+            className="text-[11px] font-medium"
+            style={{ color: "var(--prism-text-secondary)" }}
+          >
+            一句话角色定位（可选）
+          </span>
+          <input
+            type="text"
+            value={profile.roleSummary}
+            onChange={(e) =>
+              updateProfile((prev) => ({ ...prev, roleSummary: e.target.value }))
+            }
+            placeholder="例如：负责业务数据分析与流程推进，偏好直白表达"
+            className="prism-input h-8 px-2.5 text-xs"
+          />
+        </label>
+      </div>
+
+      {/* 去黑话 / 禁缩写对照表 */}
+      <div
+        className="flex flex-col gap-2.5 rounded-xl border p-3.5"
+        style={{
+          borderColor: "var(--prism-border-subtle)",
+          backgroundColor: "var(--prism-bg-card)",
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div
+              className="text-xs font-semibold"
+              style={{ color: "var(--prism-text-primary)" }}
+            >
+              去黑话 / 禁缩写替换表
+            </div>
+            <div
+              className="mt-0.5 text-[10.5px]"
+              style={{ color: "var(--prism-text-muted)" }}
+            >
+              左侧多个禁用词可用 “/” 分隔；AI 回复中命中 2~10 字短词时，对话面板会自动标出并支持一键要求重写。
+            </div>
+          </div>
+          <span
+            className="shrink-0 rounded-full px-2 py-0.5 text-[10px]"
+            style={{
+              backgroundColor: "var(--prism-bg-pill)",
+              color: "var(--prism-text-muted)",
+            }}
+          >
+            {profile.lexiconRules.length} 条
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <div className="flex w-full min-w-0 flex-col gap-1.5">
+            {profile.lexiconRules.map((rule) => (
+              <div
+                key={rule.id}
+                className="grid grid-cols-[minmax(0,1.05fr)_minmax(0,1.35fr)_minmax(0,0.8fr)_58px] items-center gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={rule.avoid}
+                  onChange={(e) =>
+                    updateProfile((prev) => ({
+                      ...prev,
+                      lexiconRules: prev.lexiconRules.map((r) =>
+                        r.id === rule.id ? { ...r, avoid: e.target.value } : r
+                      ),
+                    }))
+                  }
+                  aria-label="禁用词或缩写"
+                  placeholder="禁用词/缩写"
+                  className="prism-input h-7 w-full min-w-0 px-2 text-[11px]"
+                />
+                <input
+                  type="text"
+                  value={rule.prefer}
+                  onChange={(e) =>
+                    updateProfile((prev) => ({
+                      ...prev,
+                      lexiconRules: prev.lexiconRules.map((r) =>
+                        r.id === rule.id ? { ...r, prefer: e.target.value } : r
+                      ),
+                    }))
+                  }
+                  aria-label="改用大白话"
+                  placeholder="改用大白话"
+                  className="prism-input h-7 w-full min-w-0 px-2 text-[11px]"
+                />
+                <input
+                  type="text"
+                  value={rule.note}
+                  onChange={(e) =>
+                    updateProfile((prev) => ({
+                      ...prev,
+                      lexiconRules: prev.lexiconRules.map((r) =>
+                        r.id === rule.id ? { ...r, note: e.target.value } : r
+                      ),
+                    }))
+                  }
+                  aria-label="替换说明"
+                  placeholder="说明（可选）"
+                  className="prism-input h-7 w-full min-w-0 px-2 text-[11px]"
+                />
+                <button
+                  type="button"
+                  aria-label="删除该条替换规则"
+                  onClick={() =>
+                    updateProfile((prev) => ({
+                      ...prev,
+                      lexiconRules: prev.lexiconRules.filter(
+                        (r) => r.id !== rule.id
+                      ),
+                    }))
+                  }
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center justify-self-end rounded-lg border hover:opacity-85"
+                  style={{
+                    borderColor: "var(--prism-border-subtle)",
+                    color: "var(--prism-text-muted)",
+                  }}
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+
+            <div className="mt-1 grid grid-cols-[minmax(0,1.05fr)_minmax(0,1.35fr)_minmax(0,0.8fr)_58px] items-center gap-1.5">
+              <input
+                type="text"
+                value={newAvoid}
+                onChange={(e) => {
+                  setNewAvoid(e.target.value);
+                  if (lexError) setLexError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleAddLexicon();
+                }}
+                aria-label="新增禁用词"
+                placeholder="新增禁用词，如 生态/矩阵"
+                className="prism-input h-7 w-full min-w-0 px-2 text-[11px]"
+              />
+              <input
+                type="text"
+                value={newPrefer}
+                onChange={(e) => {
+                  setNewPrefer(e.target.value);
+                  if (lexError) setLexError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleAddLexicon();
+                }}
+                aria-label="新增大白话替换"
+                placeholder="改为具体动作或常用词"
+                className="prism-input h-7 w-full min-w-0 px-2 text-[11px]"
+              />
+              <input
+                type="text"
+                value={newNote}
+                onChange={(e) => setNewNote(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleAddLexicon();
+                }}
+                aria-label="新增替换说明"
+                placeholder="备注（可选）"
+                className="prism-input h-7 w-full min-w-0 px-2 text-[11px]"
+              />
+              <button
+                type="button"
+                onClick={handleAddLexicon}
+                className="inline-flex h-7 w-[58px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-1.5 text-[11px] font-medium hover:opacity-90"
+                style={{
+                  borderColor: "var(--prism-accent-border)",
+                  backgroundColor: "var(--prism-accent-soft)",
+                  color: "var(--prism-accent-text)",
+                }}
+              >
+                <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>添加</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        {lexError && (
+          <div
+            role="alert"
+            className="text-[11px]"
+            style={{ color: "var(--prism-st-blocked-fg)" }}
+          >
+            {lexError}
+          </div>
+        )}
+      </div>
+
+      {/* 工作法与汇报风格（单列全宽，完整显示整句规则） */}
+      <div className="flex flex-col gap-2.5">
+        {(
+          [
+            {
+              kind: "method" as const,
+              title: "工作法与判断红线",
+              hint: "拿不准就删：只留会真正改变 AI 回答方式的短规则。",
+              items: profile.methodRules,
+              draft: newMethod,
+              setDraft: setNewMethod,
+              placeholder: "回车新增一条工作法红线...",
+            },
+            {
+              kind: "report" as const,
+              title: "汇报与沟通风格",
+              hint: "例如结论前置、区分已实测与未验证、禁寒暄套话。",
+              items: profile.reportStyleRules,
+              draft: newReport,
+              setDraft: setNewReport,
+              placeholder: "回车新增一条汇报风格...",
+            },
+          ] as const
+        ).map((group) => (
+          <div
+            key={group.kind}
+            className="flex flex-col gap-2 rounded-xl border p-3.5"
+            style={{
+              borderColor: "var(--prism-border-subtle)",
+              backgroundColor: "var(--prism-bg-card)",
+            }}
+          >
+            <div>
+              <div
+                className="text-xs font-semibold"
+                style={{ color: "var(--prism-text-primary)" }}
+              >
+                {group.title}
+              </div>
+              <div
+                className="mt-0.5 text-[10.5px]"
+                style={{ color: "var(--prism-text-muted)" }}
+              >
+                {group.hint}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              {group.items.map((item) => (
+                <div key={item.id} className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={item.enabled}
+                    aria-label={`启用规则：${item.text}`}
+                    onChange={(e) =>
+                      updateProfile((prev) =>
+                        group.kind === "method"
+                          ? {
+                              ...prev,
+                              methodRules: prev.methodRules.map((r) =>
+                                r.id === item.id
+                                  ? { ...r, enabled: e.target.checked }
+                                  : r
+                              ),
+                            }
+                          : {
+                              ...prev,
+                              reportStyleRules: prev.reportStyleRules.map((r) =>
+                                r.id === item.id
+                                  ? { ...r, enabled: e.target.checked }
+                                  : r
+                              ),
+                            }
+                      )
+                    }
+                  />
+                  <input
+                    type="text"
+                    value={item.text}
+                    onChange={(e) =>
+                      updateProfile((prev) =>
+                        group.kind === "method"
+                          ? {
+                              ...prev,
+                              methodRules: prev.methodRules.map((r) =>
+                                r.id === item.id
+                                  ? { ...r, text: e.target.value }
+                                  : r
+                              ),
+                            }
+                          : {
+                              ...prev,
+                              reportStyleRules: prev.reportStyleRules.map((r) =>
+                                r.id === item.id
+                                  ? { ...r, text: e.target.value }
+                                  : r
+                              ),
+                            }
+                      )
+                    }
+                    className="prism-input h-7 min-w-0 flex-1 px-2 text-[11px]"
+                    style={{ opacity: item.enabled ? 1 : 0.55 }}
+                  />
+                  <button
+                    type="button"
+                    aria-label="删除规则"
+                    onClick={() =>
+                      updateProfile((prev) =>
+                        group.kind === "method"
+                          ? {
+                              ...prev,
+                              methodRules: prev.methodRules.filter(
+                                (r) => r.id !== item.id
+                              ),
+                            }
+                          : {
+                              ...prev,
+                              reportStyleRules: prev.reportStyleRules.filter(
+                                (r) => r.id !== item.id
+                              ),
+                            }
+                      )
+                    }
+                    className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border hover:opacity-85"
+                    style={{
+                      borderColor: "var(--prism-border-subtle)",
+                      color: "var(--prism-text-muted)",
+                    }}
+                  >
+                    <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={group.draft}
+                onChange={(e) => group.setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleAddRule(group.kind);
+                }}
+                placeholder={group.placeholder}
+                className="prism-input h-7 min-w-0 flex-1 px-2 text-[11px]"
+              />
+              <button
+                type="button"
+                onClick={() => handleAddRule(group.kind)}
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11px]"
+                style={{
+                  borderColor: "var(--prism-border-default)",
+                  color: "var(--prism-text-secondary)",
+                }}
+              >
+                <Plus className="h-3 w-3" aria-hidden="true" />
+                <span>添加</span>
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* 全局 Skill 一键导出 / 同步 */}
+      <div
+        className="flex flex-col gap-2.5 rounded-xl border p-3.5"
+        style={{
+          borderColor: "var(--prism-border-default)",
+          backgroundColor: "var(--prism-bg-card)",
+        }}
+      >
+        <div>
+          <div
+            className="text-xs font-semibold"
+            style={{ color: "var(--prism-text-primary)" }}
+          >
+            一键同步为本机全局 Skill（可选）
+          </div>
+          <div
+            className="mt-0.5 text-[10.5px]"
+            style={{ color: "var(--prism-text-muted)" }}
+          >
+            导出后将在你选定的 Skills 目录下生成{" "}
+            <code className="font-mono-heading">&lt;skillName&gt;/SKILL.md</code>
+            ，供其他 Orca 会话与 Bot 共用同一套口径。默认不预填任何路径。
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[180px_1fr]">
+          <label className="flex flex-col gap-1">
+            <span
+              className="text-[11px] font-medium"
+              style={{ color: "var(--prism-text-secondary)" }}
+            >
+              Skill 名称
+            </span>
+            <input
+              type="text"
+              value={profile.skillExport.skillName}
+              onChange={(e) => {
+                setExportNotice(null);
+                updateProfile((prev) => ({
+                  ...prev,
+                  skillExport: {
+                    ...prev.skillExport,
+                    skillName: e.target.value,
+                  },
+                }));
+              }}
+              placeholder="my-work-style"
+              className="prism-input font-mono-heading h-8 px-2.5 text-[11.5px]"
+            />
+            {!skillNameValid && (
+              <span
+                className="text-[10px]"
+                style={{ color: "var(--prism-st-blocked-fg)" }}
+              >
+                需 2~48 位小写字母、数字、- 或 _
+              </span>
+            )}
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <span
+              className="text-[11px] font-medium"
+              style={{ color: "var(--prism-text-secondary)" }}
+            >
+              本机 Skills 根目录
+            </span>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={profile.skillExport.skillsRootDir}
+                onChange={(e) => {
+                  setExportNotice(null);
+                  updateProfile((prev) => ({
+                    ...prev,
+                    skillExport: {
+                      ...prev.skillExport,
+                      skillsRootDir: e.target.value,
+                    },
+                  }));
+                }}
+                placeholder="手动输入或点击右侧选择目录"
+                className="prism-input font-mono-heading h-8 min-w-0 flex-1 px-2.5 text-[11px]"
+              />
+              <button
+                type="button"
+                disabled={!isTauriRuntime()}
+                onClick={() => void handlePickSkillsRoot()}
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-[11px] disabled:opacity-45"
+                style={{
+                  borderColor: "var(--prism-border-default)",
+                  backgroundColor: "var(--prism-bg-pill)",
+                  color: "var(--prism-text-primary)",
+                }}
+              >
+                <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>选择目录</span>
+              </button>
+            </div>
+          </label>
+        </div>
+
+        {/* 高级挂载项（默认折叠） */}
+        <div>
+          <button
+            type="button"
+            onClick={() => setAdvancedOpen((v) => !v)}
+            className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium"
+            style={{ color: "var(--prism-text-secondary)" }}
+          >
+            {advancedOpen ? (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>高级选项：登记簿更新与挂载脚本（可选）</span>
+          </button>
+
+          {advancedOpen && (
+            <div
+              className="mt-2 flex flex-col gap-2 rounded-lg border p-2.5"
+              style={{
+                borderColor: "var(--prism-border-subtle)",
+                backgroundColor: "var(--prism-bg-input)",
+              }}
+            >
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[11px]" style={{ color: "var(--prism-text-secondary)" }}>
+                <input
+                  type="checkbox"
+                  checked={profile.skillExport.autoUpdateRegistry}
+                  onChange={(e) =>
+                    updateProfile((prev) => ({
+                      ...prev,
+                      skillExport: {
+                        ...prev.skillExport,
+                        autoUpdateRegistry: e.target.checked,
+                      },
+                    }))
+                  }
+                />
+                <span>若根目录存在 SKILLS-REGISTRY.md，同步更新「已登记」表格</span>
+              </label>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.5fr_1fr]">
+                <label className="flex flex-col gap-1">
+                  <span
+                    className="text-[10.5px]"
+                    style={{ color: "var(--prism-text-muted)" }}
+                  >
+                    同步挂载脚本路径（支持 .ps1 / .cmd / .bat / .sh）
+                  </span>
+                  <input
+                    type="text"
+                    value={profile.skillExport.syncScriptPath}
+                    onChange={(e) =>
+                      updateProfile((prev) => ({
+                        ...prev,
+                        skillExport: {
+                          ...prev.skillExport,
+                          syncScriptPath: e.target.value,
+                        },
+                      }))
+                    }
+                    placeholder="留空则不执行脚本"
+                    className="prism-input font-mono-heading h-7 px-2 text-[11px]"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span
+                    className="text-[10.5px]"
+                    style={{ color: "var(--prism-text-muted)" }}
+                  >
+                    脚本参数（空格分隔，可选）
+                  </span>
+                  <input
+                    type="text"
+                    value={profile.skillExport.syncScriptArgs}
+                    onChange={(e) =>
+                      updateProfile((prev) => ({
+                        ...prev,
+                        skillExport: {
+                          ...prev.skillExport,
+                          syncScriptArgs: e.target.value,
+                        },
+                      }))
+                    }
+                    placeholder="例如 -Target antigravity"
+                    className="prism-input font-mono-heading h-7 px-2 text-[11px]"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={previewBusy}
+              onClick={() => void handleTogglePreview()}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium hover:opacity-90 disabled:opacity-45"
+              style={{
+                borderColor: "var(--prism-border-default)",
+                backgroundColor: "var(--prism-bg-pill)",
+                color: "var(--prism-text-primary)",
+              }}
+            >
+              <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{previewOpen ? "收起预览" : "预览 SKILL.md"}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={exportBusy || !isTauriRuntime()}
+              onClick={() => void handleExportSkill()}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[11.5px] font-semibold hover:opacity-92 disabled:cursor-not-allowed disabled:opacity-45"
+              style={{
+                backgroundColor: "var(--prism-accent)",
+                color: "var(--prism-accent-fg)",
+              }}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{exportBusy ? "导出中..." : "一键导出 / 同步全局 Skill"}</span>
+            </button>
+          </div>
+
+          {profile.skillExport.lastExportedAt && (
+            <span
+              className="font-mono-heading text-[10px]"
+              style={{ color: "var(--prism-text-placeholder)" }}
+            >
+              上次同步：{profile.skillExport.lastExportedAt.slice(0, 19).replace("T", " ")}
+            </span>
+          )}
+        </div>
+
+        {exportNotice && (
+          <div
+            role={exportNotice.ok ? "status" : "alert"}
+            className="rounded-lg border px-2.5 py-2 text-[11px] leading-snug"
+            style={{
+              borderColor: exportNotice.ok
+                ? "var(--prism-st-done-bd)"
+                : "var(--prism-st-blocked-bd)",
+              backgroundColor: exportNotice.ok
+                ? "var(--prism-st-done-bg)"
+                : "var(--prism-st-blocked-bg)",
+              color: exportNotice.ok
+                ? "var(--prism-st-done-fg)"
+                : "var(--prism-st-blocked-fg)",
+            }}
+          >
+            <div className="break-all font-medium">{exportNotice.text}</div>
+            {exportNotice.detail && (
+              <div className="mt-0.5 break-words opacity-90">{exportNotice.detail}</div>
+            )}
+          </div>
+        )}
+
+        {previewOpen && (
+          <pre
+            className="font-mono-heading m-0 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border p-2.5 text-[10.5px] leading-relaxed"
+            style={{
+              borderColor: "var(--prism-border-subtle)",
+              backgroundColor: "var(--prism-bg-code)",
+              color: "var(--prism-text-secondary)",
+            }}
+          >
+            {previewText}
+          </pre>
+        )}
+      </div>
+
+      {/* 自动收件箱与归档设置 */}
+      <div
+        className="flex flex-col gap-2.5 rounded-xl border p-3.5"
+        style={{
+          borderColor: "var(--prism-border-default)",
+          backgroundColor: "var(--prism-bg-card)",
+        }}
+      >
+        <div>
+          <div
+            className="text-xs font-semibold"
+            style={{ color: "var(--prism-text-primary)" }}
+          >
+            自动收件箱与归档设置
+          </div>
+          <div
+            className="mt-0.5 text-[10.5px]"
+            style={{ color: "var(--prism-text-muted)" }}
+          >
+            每个项目默认自带 <code className="font-mono-heading">inbox/</code>；这里可额外指定一个全局收件箱（不挑项目直接丢资料）。原文件采纳或驳回后统一移入{" "}
+            <code className="font-mono-heading">.processed/</code> 留底，不写入节点目录。
+          </div>
+        </div>
+
+        <label className="flex flex-col gap-1">
+          <span
+            className="text-[11px] font-medium"
+            style={{ color: "var(--prism-text-secondary)" }}
+          >
+            本机全局收件箱目录（可选，默认空）
+          </span>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={storageCfg.globalInboxDir}
+              onChange={(e) => {
+                const next = e.target.value;
+                updateStorage({ globalInboxDir: next });
+                setGlobalInboxNotice(null);
+              }}
+              onBlur={() => {
+                if (!isTauriRuntime()) return;
+                void configureGlobalInboxWatcherApi(storageCfg.globalInboxDir.trim())
+                  .then(() =>
+                    setGlobalInboxNotice(
+                      storageCfg.globalInboxDir.trim()
+                        ? "已启用全局收件箱实时监听"
+                        : "已停止全局收件箱监听"
+                    )
+                  )
+                  .catch((err) =>
+                    setGlobalInboxNotice(
+                      err instanceof Error ? err.message : String(err)
+                    )
+                  );
+              }}
+              placeholder="点击右侧选择目录，留空则仅使用项目收件箱"
+              className="prism-input font-mono-heading h-8 min-w-0 flex-1 px-2.5 text-[11px]"
+            />
+            <button
+              type="button"
+              disabled={!isTauriRuntime()}
+              onClick={() => {
+                void pickDirectoryWithTitle("选择本机全局收件箱目录").then((picked) => {
+                  if (!picked) return;
+                  updateStorage({ globalInboxDir: picked });
+                  void configureGlobalInboxWatcherApi(picked)
+                    .then(() => setGlobalInboxNotice("已启用全局收件箱实时监听"))
+                    .catch((err) =>
+                      setGlobalInboxNotice(
+                        err instanceof Error ? err.message : String(err)
+                      )
+                    );
+                });
+              }}
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-[11px] disabled:opacity-45"
+              style={{
+                borderColor: "var(--prism-border-default)",
+                backgroundColor: "var(--prism-bg-pill)",
+                color: "var(--prism-text-primary)",
+              }}
+            >
+              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>选择目录</span>
+            </button>
+            {storageCfg.globalInboxDir && (
+              <button
+                type="button"
+                onClick={() => {
+                  updateStorage({ globalInboxDir: "" });
+                  void configureGlobalInboxWatcherApi("");
+                  setGlobalInboxNotice("已清空并停止全局收件箱监听");
+                }}
+                className="h-8 shrink-0 cursor-pointer rounded-lg border px-2 text-[11px]"
+                style={{
+                  borderColor: "var(--prism-border-subtle)",
+                  color: "var(--prism-text-muted)",
+                }}
+              >
+                清空
+              </button>
+            )}
+          </div>
+          {globalInboxNotice && (
+            <span
+              className="text-[10.5px]"
+              style={{ color: "var(--prism-text-muted)" }}
+            >
+              {globalInboxNotice}
+            </span>
+          )}
+        </label>
+
+        <ToggleRow
+          label="新文件落盘时自动扫描并生成待审合稿"
+          description="关闭后仅在点击「收件箱 → 立即扫描」或手动拖拽文件时处理。"
+          checked={storageCfg.inboxAutoProcess}
+          onChange={(next) => updateStorage({ inboxAutoProcess: next })}
+        />
+
+        <label className="flex flex-col gap-1">
+          <span
+            className="text-[11px] font-medium"
+            style={{ color: "var(--prism-text-secondary)" }}
+          >
+            合稿提炼引擎偏好
+          </span>
+          <select
+            value={storageCfg.inboxEngineMode}
+            onChange={(e) =>
+              updateStorage({
+                inboxEngineMode: e.target.value as "auto" | "openai" | "local_only",
+              })
+            }
+            className="prism-input h-8 px-2.5 text-xs"
+          >
+            <option value="auto">自动（优先 OpenAI 兼容接口，未配或离线时本地提取）</option>
+            <option value="local_only">仅本地离线提取（零网络 / 零 Token）</option>
+          </select>
+        </label>
+      </div>
+
+      {/* 后台无人值守收件托管（Orca Precheck） */}
+      <AutopilotHostingCard />
+
+      {/* 习惯演化候选池 */}
+      <div
+        className="flex flex-col gap-2.5 rounded-xl border p-3.5"
+        style={{
+          borderColor: "var(--prism-border-default)",
+          backgroundColor: "var(--prism-bg-card)",
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div
+              className="text-xs font-semibold"
+              style={{ color: "var(--prism-text-primary)" }}
+            >
+              习惯演化候选池
+            </div>
+            <div
+              className="mt-0.5 text-[10.5px]"
+              style={{ color: "var(--prism-text-muted)" }}
+            >
+              在审稿卡驳回或改稿时留一句原因，同类习惯出现 2 次以上会标记「高频推荐升级」，经你确认才写入正式规则。
+            </div>
+          </div>
+          <span
+            className="shrink-0 rounded-full px-2 py-0.5 text-[10px]"
+            style={{
+              backgroundColor: "var(--prism-bg-pill)",
+              color: "var(--prism-text-muted)",
+            }}
+          >
+            {profile.pendingRules.length} 条
+          </span>
+        </div>
+
+        {profile.pendingRules.length === 0 ? (
+          <div
+            className="rounded-lg border border-dashed px-3 py-4 text-center text-[11px]"
+            style={{
+              borderColor: "var(--prism-border-subtle)",
+              color: "var(--prism-text-muted)",
+            }}
+          >
+            暂无待升级候选。后续在节点合稿或收件箱里驳回/修改草稿并留一句原因，系统会自动在此归拢频次。
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {profile.pendingRules.map((cand) => {
+              const hot = cand.count >= 2;
+              return (
+                <div
+                  key={cand.id}
+                  className="flex flex-col gap-1.5 rounded-lg border p-2.5"
+                  style={{
+                    borderColor: hot
+                      ? "var(--prism-st-progress-bd)"
+                      : "var(--prism-border-subtle)",
+                    backgroundColor: hot
+                      ? "var(--prism-st-progress-bg)"
+                      : "var(--prism-bg-input)",
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span
+                      className="text-xs font-medium"
+                      style={{ color: "var(--prism-text-primary)" }}
+                    >
+                      {cand.text}
+                    </span>
+                    <span
+                      className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+                      style={{
+                        backgroundColor: hot
+                          ? "var(--prism-st-progress-hex)"
+                          : "var(--prism-bg-pill)",
+                        color: hot ? "#11100e" : "var(--prism-text-muted)",
+                      }}
+                    >
+                      {hot ? `高频 ×${cand.count} · 推荐升级` : `出现 ×${cand.count}`}
+                    </span>
+                  </div>
+                  {cand.examples.length > 0 && (
+                    <div
+                      className="text-[10px]"
+                      style={{ color: "var(--prism-text-muted)" }}
+                    >
+                      来源示例：{cand.examples.join(" / ")}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {(
+                      [
+                        { kind: "lexicon" as const, label: "升为禁词" },
+                        { kind: "method" as const, label: "升为工作法" },
+                        { kind: "report" as const, label: "升为汇报风格" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.kind}
+                        type="button"
+                        onClick={() =>
+                          void promoteCandidate({
+                            candidateId: cand.id,
+                            targetKind: opt.kind,
+                            avoidTerm: cand.avoidTerm || undefined,
+                            preferTerm: cand.preferTerm || undefined,
+                            ruleText: cand.text,
+                          })
+                        }
+                        className="cursor-pointer rounded-md border px-2 py-0.5 text-[10.5px] font-medium hover:opacity-90"
+                        style={{
+                          borderColor:
+                            cand.suggestedKind === opt.kind
+                              ? "var(--prism-accent-border)"
+                              : "var(--prism-border-default)",
+                          backgroundColor:
+                            cand.suggestedKind === opt.kind
+                              ? "var(--prism-accent-soft)"
+                              : "var(--prism-bg-card)",
+                          color:
+                            cand.suggestedKind === opt.kind
+                              ? "var(--prism-accent-text)"
+                              : "var(--prism-text-secondary)",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => void dismissCandidate(cand.id)}
+                      className="ml-auto cursor-pointer rounded-md px-2 py-0.5 text-[10.5px] hover:opacity-90"
+                      style={{ color: "var(--prism-text-muted)" }}
+                    >
+                      忽略
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

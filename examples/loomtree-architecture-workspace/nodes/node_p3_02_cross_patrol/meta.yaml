@@ -1,0 +1,18 @@
+id: node_p3_02_cross_patrol
+title: "跨项目卡点、阻塞与待办主动巡检"
+status: PLANNING
+parentId: null
+phaseId: phase_3
+upstreamIds:
+  - node_p3_01_node_dispatch
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "远景规划：汇总本机已登记多项目的阻塞节点、久未更新步骤与超期待办，按需生成简短晨间巡检摘要。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 跨项目巡检构想
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T10:20:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"

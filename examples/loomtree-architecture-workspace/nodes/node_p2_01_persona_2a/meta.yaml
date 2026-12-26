@@ -1,0 +1,18 @@
+id: node_p2_01_persona_2a
+title: "切片 2A：个人口径沉淀、连线浮标与全局 Skill 导出（已部署）"
+status: DONE
+parentId: null
+phaseId: phase_2
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "二期数字分身首个切片已编入本机正式版并验收通过：打通跨项目个人口径与去黑话词表、连线悬停浮标及一键导出全局 SKILL.md。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 切片 2A 交付范围与验收摘要
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T08:00:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-26T09:30:00+08:00"

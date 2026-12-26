@@ -1,4 +1,7 @@
-# Tauri v2 读写与热监听
+# 桌面宿主底座与本地文件监听引擎
 
-- 使用临时文件 + rename 实现原子写入，避免外部 Agent 半写被前端读到。
-- `nodes/` 下任何 Markdown / SQL / Python / CSV 变更都会自动发现并触发无闪烁刷新。
+- **状态**：已完成（v0.1.0）
+- **核心能力**：
+  - 使用 Tauri v2 原生读写 `workspace.json`、`roadmap.md`、`todos.md`、`knowledge_board.md` 与 `nodes/<id>/meta.yaml`。
+  - 写入统一走临时文件 + 原子替换，防止中途异常损坏项目文件。
+  - 提供独立的文件变更通知通道，外部编辑器或协作 Agent 更新文本后自动同步回画布。

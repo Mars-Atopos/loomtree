@@ -22,6 +22,7 @@ import {
   Minimize2,
   Pin,
   RefreshCw,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -34,6 +35,7 @@ import {
 } from "@/types/schema";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { useInboxStore } from "@/store/useInboxStore";
 import { MarkdownViewer } from "@/components/viewers/MarkdownViewer";
 import { SqlCodeViewer } from "@/components/viewers/SqlCodeViewer";
 import { CsvTableViewer } from "@/components/viewers/CsvTableViewer";
@@ -131,6 +133,12 @@ export function LeftNodeDrawer() {
   const openEditNodeModal = useWorkspaceStore((s) => s.openEditNodeModal);
   const updateNode = useWorkspaceStore((s) => s.updateNode);
   const deleteNode = useWorkspaceStore((s) => s.deleteNode);
+  const workspacePath = useWorkspaceStore((s) => s.workspacePath);
+  const inboxDrafts = useInboxStore((s) => s.drafts);
+  const acceptDraft = useInboxStore((s) => s.acceptDraft);
+  const rejectDraft = useInboxStore((s) => s.rejectDraft);
+  const reassignDraft = useInboxStore((s) => s.reassignDraft);
+  const handoffDraftToOrcaChat = useInboxStore((s) => s.handoffDraftToOrcaChat);
 
   const selectedNode =
     snapshot?.nodes.find((n) => n.id === selectedNodeId) ?? null;
@@ -142,6 +150,17 @@ export function LeftNodeDrawer() {
   const [isDragging, setIsDragging] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // 原位合稿审稿卡状态
+  const [draftCursor, setDraftCursor] = useState(0);
+  const [draftSummaryText, setDraftSummaryText] = useState("");
+  const [draftFactsText, setDraftFactsText] = useState("");
+  const [draftWriteDoc, setDraftWriteDoc] = useState(false);
+  const [draftShowRaw, setDraftShowRaw] = useState(false);
+  const [draftFeedback, setDraftFeedback] = useState("");
+  const [draftRejectOpen, setDraftRejectOpen] = useState(false);
+  const [draftRejectReason, setDraftRejectReason] = useState("");
+  const [draftBusy, setDraftBusy] = useState(false);
 
   const panelRef = useRef<HTMLElement | null>(null);
   const contentWrapRef = useRef<HTMLDivElement | null>(null);
@@ -226,7 +245,36 @@ export function LeftNodeDrawer() {
 
   useEffect(() => {
     setConfirmDelete(false);
+    setDraftCursor(0);
+    setDraftRejectOpen(false);
+    setDraftRejectReason("");
+    setDraftFeedback("");
+    setDraftShowRaw(false);
   }, [selectedNodeId]);
+
+  const nodePendingDrafts = inboxDrafts.filter(
+    (d) =>
+      d.status === "pending" &&
+      d.targetNodeId === selectedNodeId &&
+      (!workspacePath ||
+        !d.targetWorkspacePath ||
+        d.targetWorkspacePath.toLowerCase() === workspacePath.toLowerCase())
+  );
+  const activeReviewDraft =
+    nodePendingDrafts.length > 0
+      ? nodePendingDrafts[Math.min(draftCursor, nodePendingDrafts.length - 1)]
+      : null;
+
+  useEffect(() => {
+    if (!activeReviewDraft) return;
+    setDraftSummaryText(activeReviewDraft.proposedSummary);
+    setDraftFactsText(activeReviewDraft.proposedPinnedFacts.join("\n"));
+    setDraftWriteDoc(Boolean(activeReviewDraft.proposedDocMarkdown));
+    setDraftShowRaw(false);
+    setDraftRejectOpen(false);
+    setDraftRejectReason("");
+    setDraftFeedback("");
+  }, [activeReviewDraft?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const handleResize = () => {
@@ -739,6 +787,302 @@ export function LeftNodeDrawer() {
                           <span>{fact}</span>
                         </div>
                       ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 原位合稿审稿卡（仅当该节点有待审合稿时出现，直接预览删除旧口径后的最终成品） */}
+              {activeReviewDraft && (
+                <div
+                  className="mt-2.5 flex flex-col gap-2 rounded-xl border p-2.5"
+                  style={{
+                    borderColor: "var(--prism-accent-border)",
+                    backgroundColor: "var(--prism-accent-soft)",
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div
+                        className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold"
+                        style={{ color: "var(--prism-accent-text)" }}
+                      >
+                        <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          融合了：{activeReviewDraft.sourceFileName}
+                        </span>
+                        <span
+                          className="rounded px-1 py-0.5 text-[9.5px] font-normal"
+                          style={{
+                            backgroundColor: "var(--prism-bg-card)",
+                            color: "var(--prism-text-secondary)",
+                          }}
+                        >
+                          {activeReviewDraft.synthesisMode === "ai" ? "AI 合稿" : "本地提取"}
+                        </span>
+                      </div>
+                      {activeReviewDraft.changeSummary && (
+                        <div
+                          className="mt-0.5 text-[10.5px] leading-snug"
+                          style={{ color: "var(--prism-text-secondary)" }}
+                        >
+                          {activeReviewDraft.changeSummary}
+                        </div>
+                      )}
+                    </div>
+                    {nodePendingDrafts.length > 1 && (
+                      <div className="flex shrink-0 items-center gap-1 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftCursor(
+                              (c) =>
+                                (c - 1 + nodePendingDrafts.length) %
+                                nodePendingDrafts.length
+                            )
+                          }
+                          className="cursor-pointer rounded border px-1 py-0.5"
+                          style={{
+                            borderColor: "var(--prism-border-default)",
+                            backgroundColor: "var(--prism-bg-card)",
+                            color: "var(--prism-text-primary)",
+                          }}
+                        >
+                          ‹
+                        </button>
+                        <span style={{ color: "var(--prism-text-secondary)" }}>
+                          {Math.min(draftCursor, nodePendingDrafts.length - 1) + 1}/{nodePendingDrafts.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftCursor((c) => (c + 1) % nodePendingDrafts.length)
+                          }
+                          className="cursor-pointer rounded border px-1 py-0.5"
+                          style={{
+                            borderColor: "var(--prism-border-default)",
+                            backgroundColor: "var(--prism-bg-card)",
+                            color: "var(--prism-text-primary)",
+                          }}
+                        >
+                          ›
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <label className="flex flex-col gap-1">
+                    <span
+                      className="text-[10px] font-medium"
+                      style={{ color: "var(--prism-text-secondary)" }}
+                    >
+                      最终生效摘要（已去除过期口径，可直接微调）
+                    </span>
+                    <textarea
+                      rows={3}
+                      value={draftSummaryText}
+                      onChange={(e) => setDraftSummaryText(e.target.value)}
+                      className="prism-input w-full resize-y px-2 py-1.5 text-[11px] leading-relaxed"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1">
+                    <span
+                      className="text-[10px] font-medium"
+                      style={{ color: "var(--prism-text-secondary)" }}
+                    >
+                      钉选关键事实（每行一条，可选）
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={draftFactsText}
+                      onChange={(e) => setDraftFactsText(e.target.value)}
+                      placeholder="无则留空"
+                      className="prism-input w-full resize-y px-2 py-1 text-[10.5px] leading-relaxed"
+                    />
+                  </label>
+
+                  {activeReviewDraft.proposedDocMarkdown && (
+                    <label
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-[10.5px]"
+                      style={{ color: "var(--prism-text-secondary)" }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draftWriteDoc}
+                        onChange={(e) => setDraftWriteDoc(e.target.checked)}
+                      />
+                      <span className="truncate">
+                        同时写入精炼结论文档 {activeReviewDraft.proposedDocTitle ?? "收件箱提炼结论"}.md
+                      </span>
+                    </label>
+                  )}
+
+                  {snapshot && workspacePath && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setDraftShowRaw((v) => !v)}
+                        className="cursor-pointer underline hover:opacity-80"
+                        style={{ color: "var(--prism-text-secondary)" }}
+                      >
+                        {draftShowRaw ? "收起预处理摘录" : "查看原始预处理摘录"}
+                      </button>
+                      <select
+                        aria-label="改派草稿到其他节点"
+                        value={activeReviewDraft.targetNodeId ?? ""}
+                        onChange={(e) => {
+                          const target = snapshot.nodes.find((n) => n.id === e.target.value);
+                          if (!target) return;
+                          void reassignDraft({
+                            draft: activeReviewDraft,
+                            nextWorkspacePath: workspacePath,
+                            nextWorkspaceName: snapshot.config.name,
+                            nextNodeId: target.id,
+                            nextNodeTitle: target.title,
+                          });
+                        }}
+                        className="prism-input h-6 max-w-[160px] px-1 text-[10px]"
+                      >
+                        {snapshot.nodes.map((n) => (
+                          <option key={n.id} value={n.id}>
+                            改派至：{n.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {draftShowRaw && (
+                    <pre
+                      className="font-mono-heading m-0 max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-lg border p-2 text-[10px] leading-relaxed"
+                      style={{
+                        borderColor: "var(--prism-border-subtle)",
+                        backgroundColor: "var(--prism-bg-code)",
+                        color: "var(--prism-text-secondary)",
+                      }}
+                    >
+                      {activeReviewDraft.extractedPreview}
+                    </pre>
+                  )}
+
+                  {(draftSummaryText.trim() !== activeReviewDraft.proposedSummary.trim() ||
+                    draftFactsText.trim() !==
+                      activeReviewDraft.proposedPinnedFacts.join("\n").trim()) && (
+                    <input
+                      type="text"
+                      value={draftFeedback}
+                      onChange={(e) => setDraftFeedback(e.target.value)}
+                      placeholder="可选：顺手记一句改稿原因给数字分身（如：别用缩写）"
+                      className="prism-input h-7 px-2 text-[10.5px]"
+                    />
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={draftBusy || !workspacePath || !draftSummaryText.trim()}
+                      onClick={() => {
+                        if (!workspacePath) return;
+                        setDraftBusy(true);
+                        void acceptDraft({
+                          draftId: activeReviewDraft.id,
+                          storageWorkspacePath:
+                            activeReviewDraft.targetWorkspacePath ?? null,
+                          targetWorkspacePath: workspacePath,
+                          targetNodeId: activeNode.id,
+                          finalSummary: draftSummaryText.trim(),
+                          finalPinnedFacts: draftFactsText
+                            .split(/\r?\n/)
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                          finalStatus: activeReviewDraft.proposedStatus ?? null,
+                          writeDoc: draftWriteDoc,
+                          docTitle: activeReviewDraft.proposedDocTitle ?? null,
+                          docMarkdown: activeReviewDraft.proposedDocMarkdown ?? null,
+                          editFeedbackReason: draftFeedback.trim() || null,
+                        }).finally(() => setDraftBusy(false));
+                      }}
+                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[10.5px] font-semibold hover:opacity-92 disabled:opacity-45"
+                      style={{
+                        backgroundColor: "var(--prism-st-done-hex)",
+                        color: "#091712",
+                      }}
+                    >
+                      <span>{draftBusy ? "写入中..." : "采纳并覆盖旧口径"}</span>
+                    </button>
+
+                    {(activeReviewDraft.synthesisMode !== "ai" ||
+                      activeReviewDraft.needsVision) && (
+                      <button
+                        type="button"
+                        onClick={() => handoffDraftToOrcaChat(activeReviewDraft)}
+                        className="inline-flex h-7 cursor-pointer items-center rounded-lg border px-2 text-[10.5px] hover:opacity-90"
+                        style={{
+                          borderColor: "var(--prism-border-default)",
+                          backgroundColor: "var(--prism-bg-card)",
+                          color: "var(--prism-text-primary)",
+                        }}
+                      >
+                        发给 Orca 提炼
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setDraftRejectOpen((v) => !v)}
+                      className="ml-auto cursor-pointer rounded-lg px-2 py-1 text-[10.5px] hover:opacity-90"
+                      style={{ color: "var(--prism-st-blocked-fg)" }}
+                    >
+                      驳回
+                    </button>
+                  </div>
+
+                  {draftRejectOpen && (
+                    <div className="flex flex-col gap-1.5 rounded-lg border p-2" style={{ borderColor: "var(--prism-border-subtle)", backgroundColor: "var(--prism-bg-card)" }}>
+                      <input
+                        type="text"
+                        value={draftRejectReason}
+                        onChange={(e) => setDraftRejectReason(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            setDraftBusy(true);
+                            void rejectDraft(activeReviewDraft, draftRejectReason).finally(
+                              () => setDraftBusy(false)
+                            );
+                          }
+                        }}
+                        placeholder="可选：留一句驳回原因喂给习惯演化池"
+                        className="prism-input h-7 px-2 text-[10.5px]"
+                      />
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setDraftRejectOpen(false)}
+                          className="cursor-pointer rounded px-2 py-0.5 text-[10px]"
+                          style={{ color: "var(--prism-text-muted)" }}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          disabled={draftBusy}
+                          onClick={() => {
+                            setDraftBusy(true);
+                            void rejectDraft(activeReviewDraft, draftRejectReason).finally(
+                              () => setDraftBusy(false)
+                            );
+                          }}
+                          className="cursor-pointer rounded border px-2 py-0.5 text-[10px] font-semibold"
+                          style={{
+                            borderColor: "var(--prism-st-blocked-bd)",
+                            backgroundColor: "var(--prism-st-blocked-bg)",
+                            color: "var(--prism-st-blocked-fg)",
+                          }}
+                        >
+                          确认驳回
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

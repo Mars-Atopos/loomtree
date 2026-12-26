@@ -1,0 +1,18 @@
+id: node_p2_01b_persona_skill
+title: "跨项目个人口径档案、0 Token 禁词自检与 SKILL.md 同步"
+status: DONE
+parentId: node_p2_01_persona_2a
+phaseId: phase_2
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "设置页新增「数字分身」标签，维护核心工作法、汇报风格与去黑话替换表；对话发送前本地零 Token 拦提示，并支持一键导出全局 Skill。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 个人口径档案与 Skill 导出说明
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T08:15:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-26T09:30:00+08:00"

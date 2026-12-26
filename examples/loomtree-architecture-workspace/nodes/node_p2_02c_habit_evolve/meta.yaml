@@ -1,0 +1,18 @@
+id: node_p2_02c_habit_evolve
+title: "驳回反馈自动沉淀与高频习惯一键升级为正式规则"
+status: DONE
+parentId: node_p2_02_inbox_2b
+phaseId: phase_2
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "在驳回草稿时可选记录纠偏原因并汇总进候选规则池，同一偏好出现 2 次及以上自动标记高频推荐升级，一键转正并支持同步 Skill。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 习惯演化候选池说明
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T09:45:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-26T10:16:00+08:00"

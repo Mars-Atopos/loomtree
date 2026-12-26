@@ -56,6 +56,7 @@ import {
 } from "@/store/useWorkspaceStore";
 import { useThemeStore } from "@/store/useThemeStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { useInboxStore } from "@/store/useInboxStore";
 import {
   animateLayerDrillIn,
   animateLayerDrillOut,
@@ -127,6 +128,14 @@ function nodeHasDisplayableInfo(meta: WorkflowNodeMeta): boolean {
   );
 }
 
+interface EdgeHoverMeta {
+  statusLabel: string;
+  statusHex: string;
+  sourceLabel: string;
+  targetLabel: string;
+  edgeKind: "flow" | "step" | "phase" | "overview";
+}
+
 function buildCombinedEdges(
   frameworkNodes: WorkflowNodeMeta[],
   hierarchy: TreeHierarchyInfo,
@@ -140,7 +149,9 @@ function buildCombinedEdges(
 
   // 1. 大框架纵向时间主线边（bottom -> top，按前置依赖流向串联，不跨层重复拉 parentId 长线）
   for (const node of frameworkNodes) {
-    const statusHex = NODE_STATUS_META[node.status]?.hex ?? "#7a8396";
+    const statusMeta = NODE_STATUS_META[node.status];
+    const statusHex = statusMeta?.hex ?? "#7a8396";
+    const statusLabel = statusMeta?.label ?? "未开始";
     const isActive = node.status === "IN_PROGRESS";
     const preds = getFrameworkFlowPredecessors(node, fwIds);
 
@@ -148,6 +159,13 @@ function buildCombinedEdges(
       const key = `${predId}->${node.id}`;
       if (dedupe.has(key)) continue;
       dedupe.add(key);
+      const hoverMeta: EdgeHoverMeta = {
+        statusLabel,
+        statusHex,
+        sourceLabel: nodeById.get(predId)?.title ?? predId,
+        targetLabel: node.title,
+        edgeKind: "flow",
+      };
       edges.push({
         id: `flow:${key}`,
         source: predId,
@@ -156,6 +174,8 @@ function buildCombinedEdges(
         targetHandle: "top",
         type: "smoothstep",
         animated: isActive,
+        interactionWidth: 22,
+        data: { hoverMeta },
         style: {
           stroke: statusHex,
           strokeWidth: isActive ? 2.2 : 1.85,
@@ -175,8 +195,18 @@ function buildCombinedEdges(
   for (const [stepId, layout] of Object.entries(stepLayouts)) {
     const stepMeta = nodeById.get(stepId);
     if (!stepMeta) continue;
-    const statusHex = NODE_STATUS_META[stepMeta.status]?.hex ?? "#7a8396";
+    const statusMeta = NODE_STATUS_META[stepMeta.status];
+    const statusHex = statusMeta?.hex ?? "#7a8396";
+    const statusLabel = statusMeta?.label ?? "未开始";
     const isExiting = exitingHostSet.has(layout.hostId);
+    const hoverMeta: EdgeHoverMeta = {
+      statusLabel,
+      statusHex,
+      sourceLabel:
+        nodeById.get(layout.immediateParentId)?.title ?? layout.immediateParentId,
+      targetLabel: stepMeta.title,
+      edgeKind: "step",
+    };
     edges.push({
       id: `step:${layout.immediateParentId}->${stepId}`,
       source: layout.immediateParentId,
@@ -184,6 +214,8 @@ function buildCombinedEdges(
       sourceHandle: "right",
       targetHandle: "left",
       type: "default",
+      interactionWidth: 20,
+      data: { hoverMeta },
       className: isExiting
         ? "loom-step-edge loom-step-edge-exiting"
         : "loom-step-edge",
@@ -221,7 +253,26 @@ const INPUT_MODES: Array<{
 
 function WorkflowCanvasInner() {
   const snapshot = useWorkspaceStore((s) => s.snapshot);
+  const workspacePath = useWorkspaceStore((s) => s.workspacePath);
   const layout = useWorkspaceStore((s) => s.layout);
+  const inboxDrafts = useInboxStore((s) => s.drafts);
+  const recentlyAdoptedNodeIds = useInboxStore((s) => s.recentlyAdoptedNodeIds);
+
+  const pendingDraftCountByNode = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const d of inboxDrafts) {
+      if (d.status !== "pending" || !d.targetNodeId) continue;
+      if (
+        workspacePath &&
+        d.targetWorkspacePath &&
+        d.targetWorkspacePath.toLowerCase() !== workspacePath.toLowerCase()
+      ) {
+        continue;
+      }
+      counts[d.targetNodeId] = (counts[d.targetNodeId] ?? 0) + 1;
+    }
+    return counts;
+  }, [inboxDrafts, workspacePath]);
   const selectedNodeId = useWorkspaceStore((s) => s.selectedNodeId);
   const nodeDrawerOpen = useWorkspaceStore((s) => s.nodeDrawerOpen);
   const nodeDrawerWidth = useWorkspaceStore((s) => s.nodeDrawerWidth);
@@ -300,6 +351,33 @@ function WorkflowCanvasInner() {
   const [exitingHosts, setExitingHosts] = useState<string[]>([]);
   const [selectBoxMode, setSelectBoxMode] = useState(false);
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
+  const [hoveredEdge, setHoveredEdge] = useState<{
+    id: string;
+    meta: EdgeHoverMeta;
+  } | null>(null);
+  const edgeTooltipRef = useRef<HTMLDivElement | null>(null);
+  const hoverEdgePosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const positionEdgeTooltip = useCallback((clientX: number, clientY: number) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const rawX = clientX - rect.left;
+    const rawY = clientY - rect.top;
+    const clampedX = Math.min(Math.max(rawX, 110), Math.max(110, rect.width - 110));
+    const clampedY = Math.min(Math.max(rawY, 56), Math.max(56, rect.height - 16));
+    hoverEdgePosRef.current = { x: clampedX, y: clampedY };
+    if (edgeTooltipRef.current) {
+      edgeTooltipRef.current.style.transform = `translate3d(${clampedX}px, ${clampedY - 14}px, 0) translate(-50%, -100%)`;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!hoveredEdge || !edgeTooltipRef.current || !hoverEdgePosRef.current) {
+      return;
+    }
+    const { x, y } = hoverEdgePosRef.current;
+    edgeTooltipRef.current.style.transform = `translate3d(${x}px, ${y - 14}px, 0) translate(-50%, -100%)`;
+  }, [hoveredEdge]);
   const [dropHint, setDropHint] = useState<{
     id: string;
     kind: "move" | "merge" | "merge_cross";
@@ -902,10 +980,13 @@ function WorkflowCanvasInner() {
           stepsExpanded: expandedHostSet.has(meta.id),
           dropHintKind:
             isEditMode && dropHint?.id === meta.id ? dropHint.kind : null,
+          pendingDraftCount: pendingDraftCountByNode[meta.id] ?? 0,
+          recentlyAdopted: Boolean(recentlyAdoptedNodeIds[meta.id]),
           editable: isEditMode,
           autoFocusRename: inlineRenameNodeId === meta.id,
           onToggleSteps: stepCount > 0 ? handleToggleHostSteps : undefined,
           onOpenDetails: handleOpenNodeDetails,
+          onOpenDraftReview: (nid) => void selectNode(nid, false, true),
           onRenameTitle: renameNodeTitle,
           onConsumeAutoRename: clearInlineRenameRequest,
           onQuickAddBelow: (m) => {
@@ -950,6 +1031,8 @@ function WorkflowCanvasInner() {
           nestedExpanded: expandedNestedSet.has(stepId),
           dropHintKind:
             isEditMode && dropHint?.id === stepId ? dropHint.kind : null,
+          pendingDraftCount: pendingDraftCountByNode[stepId] ?? 0,
+          recentlyAdopted: Boolean(recentlyAdoptedNodeIds[stepId]),
           editable: isEditMode,
           autoFocusRename: inlineRenameNodeId === stepId,
           hostId: sLayout.hostId,
@@ -964,6 +1047,7 @@ function WorkflowCanvasInner() {
           },
           onUnmergeSingle: handleUnmergeSingle,
           onToggleNestedSteps: nestedCount > 0 ? toggleNestedSteps : undefined,
+          onOpenDraftReview: (nid) => void selectNode(nid, false, true),
           onRenameTitle: renameNodeTitle,
           onConsumeAutoRename: clearInlineRenameRequest,
           onQuickAddBelow: (m) => {
@@ -1010,8 +1094,11 @@ function WorkflowCanvasInner() {
     overlay.frameworkShifts,
     overlay.stepLayouts,
     overviewNodeId,
+    pendingDraftCountByNode,
     phases,
+    recentlyAdoptedNodeIds,
     renameNodeTitle,
+    selectNode,
     selectedNodeId,
     snapshot,
     toggleNestedSteps,
@@ -1022,10 +1109,23 @@ function WorkflowCanvasInner() {
       const ov = computeOverviewLayout(phases);
       const phaseById = new Map(phases.map((p) => [p.id, p]));
       const phaseEdges = ov.edges.map((e) => {
+        const sourcePhase = e.fromHero ? null : phaseById.get(e.source);
         const targetPhase = phaseById.get(e.target);
-        const statusHex =
-          NODE_STATUS_META[targetPhase?.status ?? "PLANNING"]?.hex ?? "#6b93ff";
+        const statusMeta =
+          NODE_STATUS_META[targetPhase?.status ?? "PLANNING"];
+        const statusHex = statusMeta?.hex ?? "#6b93ff";
         const isActive = targetPhase?.status === "IN_PROGRESS";
+        const hoverMeta: EdgeHoverMeta = {
+          statusLabel: e.fromHero
+            ? "阶段入口"
+            : statusMeta?.label ?? "规划中",
+          statusHex: e.fromHero ? "var(--prism-accent)" : statusHex,
+          sourceLabel: e.fromHero
+            ? snapshot?.config.name ?? "项目总览"
+            : sourcePhase?.title ?? e.source,
+          targetLabel: targetPhase?.title ?? e.target,
+          edgeKind: e.fromHero ? "overview" : "phase",
+        };
         return {
           id: `ov:${e.source}->${e.target}`,
           source: e.fromHero ? "__hero__" : `phase:${e.source}`,
@@ -1034,6 +1134,8 @@ function WorkflowCanvasInner() {
           targetHandle: "top",
           type: "smoothstep",
           animated: isActive,
+          interactionWidth: 22,
+          data: { hoverMeta },
           style: {
             stroke: e.fromHero ? "var(--prism-accent)" : statusHex,
             strokeWidth: e.fromHero ? 2.2 : 2,
@@ -1080,6 +1182,7 @@ function WorkflowCanvasInner() {
     nodeById,
     overlay.stepLayouts,
     phases,
+    snapshot?.config.name,
   ]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyFlowNode>(
@@ -1094,6 +1197,48 @@ function WorkflowCanvasInner() {
   useEffect(() => {
     setEdges(computedEdges);
   }, [computedEdges, setEdges]);
+
+  const displayEdges = useMemo(() => {
+    if (!hoveredEdge) return edges;
+    return edges.map((edge) => {
+      if (edge.id !== hoveredEdge.id) return edge;
+      const baseWidth =
+        typeof edge.style?.strokeWidth === "number"
+          ? edge.style.strokeWidth
+          : 1.9;
+      return {
+        ...edge,
+        zIndex: 20,
+        style: {
+          ...edge.style,
+          strokeWidth: baseWidth + 1.1,
+          opacity: 1,
+        },
+      };
+    });
+  }, [edges, hoveredEdge]);
+
+  const handleEdgeMouseEnter = useCallback(
+    (event: React.MouseEvent, edge: Edge) => {
+      const data = edge.data as { hoverMeta?: EdgeHoverMeta } | undefined;
+      if (!data?.hoverMeta) return;
+      positionEdgeTooltip(event.clientX, event.clientY);
+      setHoveredEdge({ id: edge.id, meta: data.hoverMeta });
+    },
+    [positionEdgeTooltip]
+  );
+
+  const handleEdgeMouseMove = useCallback(
+    (event: React.MouseEvent) => {
+      if (!hoveredEdge) return;
+      positionEdgeTooltip(event.clientX, event.clientY);
+    },
+    [hoveredEdge, positionEdgeTooltip]
+  );
+
+  const handleEdgeMouseLeave = useCallback(() => {
+    setHoveredEdge(null);
+  }, []);
 
   // 切换工作区时自适应大框架树视口
   useEffect(() => {
@@ -1226,6 +1371,7 @@ function WorkflowCanvasInner() {
 
   const handlePaneClick = useCallback(() => {
     setCtxMenu(null);
+    setHoveredEdge(null);
     setMultiSelectedIds([]);
     if (nodeDrawerOpen && !stageExpanded) {
       closeNodeDrawer();
@@ -1339,6 +1485,7 @@ function WorkflowCanvasInner() {
 
   const handleNodeDragStart: OnNodeDrag<AnyFlowNode> = useCallback(
     (_event, node) => {
+      setHoveredEdge(null);
       if (!isEditMode || node.type !== "workflowNode") return;
       const shiftX = overlay.frameworkShifts[node.id] ?? 0;
       dragStartBasePosRef.current[node.id] = {
@@ -1472,6 +1619,7 @@ function WorkflowCanvasInner() {
   const handlePaneContextMenu = useCallback(
     (event: MouseEvent | React.MouseEvent) => {
       event.preventDefault();
+      setHoveredEdge(null);
       const isTrackpadForRightClick =
         inputMode === "trackpad" ||
         (inputMode === "auto" && detectedHint === "trackpad");
@@ -1507,6 +1655,7 @@ function WorkflowCanvasInner() {
   const handleNodeContextMenu: NodeMouseHandler<AnyFlowNode> = useCallback(
     (event, node) => {
       event.preventDefault();
+      setHoveredEdge(null);
       if (node.type !== "workflowNode") return;
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect) return;
@@ -1595,10 +1744,14 @@ function WorkflowCanvasInner() {
       <div ref={canvasStageRef} className="h-full w-full">
         <ReactFlow
           nodes={nodes}
-          edges={edges}
+          edges={displayEdges}
           nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
+          onEdgeMouseEnter={handleEdgeMouseEnter}
+          onEdgeMouseMove={handleEdgeMouseMove}
+          onEdgeMouseLeave={handleEdgeMouseLeave}
+          onMoveStart={() => setHoveredEdge(null)}
           onNodeClick={handleNodeClick}
           onNodeDoubleClick={handleNodeDoubleClick}
           onPaneClick={handlePaneClick}
@@ -1664,6 +1817,52 @@ function WorkflowCanvasInner() {
           />
         </ReactFlow>
       </div>
+
+      {/* 连线悬停状态与起终点浮标（指针跟随，仅进出边更新状态） */}
+      {hoveredEdge && (
+        <div
+          ref={edgeTooltipRef}
+          role="tooltip"
+          className="pointer-events-none absolute left-0 top-0 z-40 flex max-w-[360px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] backdrop-blur-md"
+          style={{
+            borderColor: "var(--prism-border-strong)",
+            backgroundColor: "var(--prism-bg-popover)",
+            color: "var(--prism-text-primary)",
+            boxShadow: "var(--prism-shadow-popover)",
+          }}
+        >
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: hoveredEdge.meta.statusHex }}
+            aria-hidden="true"
+          />
+          <span
+            className="shrink-0 font-semibold"
+            style={{ color: "var(--prism-text-primary)" }}
+          >
+            {hoveredEdge.meta.statusLabel}
+          </span>
+          <span style={{ color: "var(--prism-text-muted)" }}>·</span>
+          <span
+            className="max-w-[115px] truncate"
+            style={{ color: "var(--prism-text-secondary)" }}
+          >
+            {hoveredEdge.meta.sourceLabel}
+          </span>
+          <span
+            className="shrink-0"
+            style={{ color: "var(--prism-text-muted)" }}
+          >
+            →
+          </span>
+          <span
+            className="max-w-[115px] truncate"
+            style={{ color: "var(--prism-text-secondary)" }}
+          >
+            {hoveredEdge.meta.targetLabel}
+          </span>
+        </div>
+      )}
 
       {/* L1 分期层置顶紧凑主题标题栏 */}
       {isPhaseLayer && activePhase && snapshot && (

@@ -1,0 +1,18 @@
+id: node_p2_02a_ingest_parse
+title: "双入口热监听、窗口拖拽、SHA-256 去重与多格式离线解析"
+status: DONE
+parentId: node_p2_02_inbox_2b
+phaseId: phase_2
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "同时监听项目 inbox/ 与可选全局收件箱目录，支持拖拽文件进窗口，按 SHA-256 去重移入 .processed/，离线解析 MD/TXT/DOCX/CSV/TSV/XLSX/轻量 PDF。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 收件箱监听与多格式解析说明
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T09:35:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-26T10:16:00+08:00"

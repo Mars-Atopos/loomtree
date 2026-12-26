@@ -1,0 +1,19 @@
+id: node_p2_02_inbox_2b
+title: "切片 2B：双入口收件箱、原位合稿与习惯反哺（已部署）"
+status: DONE
+parentId: null
+phaseId: phase_2
+upstreamIds:
+  - node_p2_01_persona_2a
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "二期核心收件归档闭环已编入本机正式版并通过 41/41 测试与截屏验收：投递资料自动去重解析、原位合稿提炼新口径，并从驳回中沉淀个人习惯。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 切片 2B 闭环设计说明
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T09:30:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-26T10:16:00+08:00"

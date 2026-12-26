@@ -1,18 +1,18 @@
 id: node_p1_01a_watcher
-title: "路径归一化修复与自写屏蔽防回环"
+title: "Windows 盘符归一化与防抖热更新"
 status: DONE
 parentId: node_p1_01_host
 phaseId: phase_1
 upstreamIds: []
 isMergedGroup: false
 mergedChildIds: []
-distilledSummary: "统一处理 Windows 盘符大小写与斜杠差异，并对桌面端自身写入做去抖屏蔽。"
+distilledSummary: "解决 Windows 盘符大小写差异导致的文件热监听漏事件问题，配合防抖刷新与顶栏手动刷新按钮实现无闪烁同步。"
 artifacts:
   - fileName: README.md
     type: markdown
-    description: 架构设计与说明
-    updatedAt: "2026-12-26T02:00:00+08:00"
+    description: 热监听修复与防抖机制
+    updatedAt: "2026-12-26T10:30:00+08:00"
 pinnedFacts: []
-createdAt: "2026-12-26T02:00:00+08:00"
-updatedAt: "2026-12-26T02:00:00+08:00"
-completedAt: "2026-12-26T02:00:00+08:00"
+createdAt: "2026-12-20T09:00:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-25T09:00:00+08:00"

@@ -1,10 +1,18 @@
+mod autopilot_bridge;
 mod chat_bridge;
 mod fs_watcher;
+mod inbox_engine;
+mod persona_store;
 mod updater;
 mod workspace_io;
 
+use autopilot_bridge::{
+    InboxAutopilotStatus, PrecheckTestResult, UpsertAutopilotInput,
+};
 use chat_bridge::{OpenAiChatRequestInput, OpenAiChatResponse};
-use fs_watcher::WorkspaceWatcherManager;
+use fs_watcher::{GlobalInboxWatcherManager, WorkspaceWatcherManager};
+use inbox_engine::{AcceptDraftInput, AcceptDraftResult, InboxDraft, InboxScanOptions, InboxScanResult};
+use persona_store::{PersonaSkillExportResult, PersonalPersonaProfile};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 use workspace_io::{
@@ -14,6 +22,12 @@ use workspace_io::{
     TrashSummary, UnmergeNodesInput, UpdateNodeInput, UpsertPhaseInput, WorkflowNodeMeta,
     WorkspaceConfig, WorkspaceLayoutState, WorkspaceSnapshot, WorkspaceSyncStatus,
 };
+
+fn app_config_dir_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map_err(|e| format!("获取应用配置目录失败: {e}"))
+}
 
 fn openai_secret_file_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -29,6 +43,22 @@ fn app_settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
         .app_config_dir()
         .map_err(|e| format!("获取应用配置目录失败: {e}"))?;
     Ok(dir.join("app_settings.json"))
+}
+
+fn persona_profile_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("获取应用配置目录失败: {e}"))?;
+    Ok(dir.join("persona_profile.json"))
+}
+
+fn global_inbox_drafts_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("获取应用配置目录失败: {e}"))?;
+    Ok(dir.join("global_inbox_drafts.json"))
 }
 
 fn log_change_best_effort(root_path: &str, action: &str, target: &str, summary: &str) {
@@ -147,6 +177,7 @@ fn read_orca_chat_history(
 
 #[tauri::command]
 fn send_orca_chat_message(
+    app: AppHandle,
     root_path: String,
     message: String,
     attach_pending_changes: bool,
@@ -158,7 +189,15 @@ fn send_orca_chat_message(
     model_override: Option<String>,
     effort_override: Option<String>,
     start_new_session: Option<bool>,
+    include_persona: Option<bool>,
 ) -> Result<OrcaChatSendResult, String> {
+    let persona_prompt = if include_persona.unwrap_or(true) {
+        persona_profile_file_path(&app)
+            .ok()
+            .and_then(|p| persona_store::render_persona_prompt_block(&persona_store::load_persona_profile(&p)))
+    } else {
+        None
+    };
     workspace_io::send_orca_chat_message(
         &root_path,
         &message,
@@ -171,6 +210,7 @@ fn send_orca_chat_message(
         model_override.as_deref(),
         effort_override.as_deref(),
         start_new_session.unwrap_or(false),
+        persona_prompt.as_deref(),
     )
     .map_err(|e| e.to_string())
 }
@@ -201,7 +241,298 @@ async fn send_openai_chat_message(
     input: OpenAiChatRequestInput,
 ) -> Result<OpenAiChatResponse, String> {
     let file = openai_secret_file_path(&app)?;
-    chat_bridge::send_openai_chat_message(&file, input).await
+    let persona_prompt = if input.include_persona {
+        persona_profile_file_path(&app)
+            .ok()
+            .and_then(|p| persona_store::render_persona_prompt_block(&persona_store::load_persona_profile(&p)))
+    } else {
+        None
+    };
+    chat_bridge::send_openai_chat_message(&file, persona_prompt.as_deref(), input).await
+}
+
+#[tauri::command]
+fn load_persona_profile(app: AppHandle) -> Result<PersonalPersonaProfile, String> {
+    let file = persona_profile_file_path(&app)?;
+    Ok(persona_store::load_persona_profile(&file))
+}
+
+#[tauri::command]
+fn save_persona_profile(
+    app: AppHandle,
+    mut profile: PersonalPersonaProfile,
+) -> Result<PersonalPersonaProfile, String> {
+    let file = persona_profile_file_path(&app)?;
+    persona_store::save_persona_profile(&file, &mut profile)
+}
+
+#[tauri::command]
+fn preview_persona_skill_markdown(profile: PersonalPersonaProfile) -> Result<String, String> {
+    persona_store::render_persona_skill_markdown(&profile)
+}
+
+#[tauri::command]
+fn export_persona_skill(
+    app: AppHandle,
+    mut profile: PersonalPersonaProfile,
+) -> Result<PersonaSkillExportResult, String> {
+    let file = persona_profile_file_path(&app)?;
+    persona_store::export_persona_skill(&file, &mut profile)
+}
+
+#[tauri::command]
+fn record_persona_feedback(
+    app: AppHandle,
+    reason: String,
+    context_hint: Option<String>,
+) -> Result<PersonalPersonaProfile, String> {
+    let file = persona_profile_file_path(&app)?;
+    persona_store::record_persona_feedback(&file, &reason, context_hint.as_deref())
+}
+
+#[tauri::command]
+fn promote_persona_candidate(
+    app: AppHandle,
+    candidate_id: String,
+    target_kind: String,
+    avoid_term: Option<String>,
+    prefer_term: Option<String>,
+    rule_text: Option<String>,
+) -> Result<PersonalPersonaProfile, String> {
+    let file = persona_profile_file_path(&app)?;
+    persona_store::promote_persona_candidate(
+        &file,
+        &candidate_id,
+        &target_kind,
+        avoid_term.as_deref(),
+        prefer_term.as_deref(),
+        rule_text.as_deref(),
+    )
+}
+
+#[tauri::command]
+fn dismiss_persona_candidate(
+    app: AppHandle,
+    candidate_id: String,
+) -> Result<PersonalPersonaProfile, String> {
+    let file = persona_profile_file_path(&app)?;
+    persona_store::dismiss_persona_candidate(&file, &candidate_id)
+}
+
+#[tauri::command]
+fn list_inbox_drafts(
+    app: AppHandle,
+    current_workspace_path: Option<String>,
+) -> Result<Vec<InboxDraft>, String> {
+    let global_file = global_inbox_drafts_file_path(&app)?;
+    Ok(inbox_engine::list_inbox_drafts(
+        current_workspace_path.as_deref(),
+        &global_file,
+    ))
+}
+
+#[tauri::command]
+fn ingest_inbox_files(
+    target_inbox_dir: String,
+    source_paths: Vec<String>,
+) -> Result<Vec<String>, String> {
+    inbox_engine::ingest_files_to_inbox(std::path::Path::new(&target_inbox_dir), &source_paths)
+}
+
+#[tauri::command]
+async fn get_inbox_autopilot_status(
+    app: AppHandle,
+    workspace_path: String,
+    global_inbox_dir: Option<String>,
+    custom_orca_cli: Option<String>,
+) -> Result<InboxAutopilotStatus, String> {
+    let cfg_dir = app_config_dir_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        autopilot_bridge::get_inbox_autopilot_status(
+            &cfg_dir,
+            &workspace_path,
+            global_inbox_dir.as_deref(),
+            custom_orca_cli.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("后台任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn upsert_inbox_autopilot(
+    app: AppHandle,
+    input: UpsertAutopilotInput,
+) -> Result<InboxAutopilotStatus, String> {
+    let cfg_dir = app_config_dir_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        autopilot_bridge::upsert_inbox_autopilot(&cfg_dir, input)
+    })
+    .await
+    .map_err(|e| format!("后台任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn toggle_inbox_autopilot(
+    app: AppHandle,
+    workspace_path: String,
+    enabled: bool,
+    global_inbox_dir: Option<String>,
+    custom_orca_cli: Option<String>,
+) -> Result<InboxAutopilotStatus, String> {
+    let cfg_dir = app_config_dir_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        autopilot_bridge::toggle_inbox_autopilot(
+            &cfg_dir,
+            &workspace_path,
+            enabled,
+            global_inbox_dir.as_deref(),
+            custom_orca_cli.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("后台任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn remove_inbox_autopilot(
+    app: AppHandle,
+    workspace_path: String,
+    global_inbox_dir: Option<String>,
+    custom_orca_cli: Option<String>,
+) -> Result<InboxAutopilotStatus, String> {
+    let cfg_dir = app_config_dir_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        autopilot_bridge::remove_inbox_autopilot(
+            &cfg_dir,
+            &workspace_path,
+            global_inbox_dir.as_deref(),
+            custom_orca_cli.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("后台任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn test_inbox_precheck(
+    app: AppHandle,
+    workspace_path: String,
+    include_global_inbox: bool,
+    global_inbox_dir: Option<String>,
+) -> Result<PrecheckTestResult, String> {
+    let cfg_dir = app_config_dir_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        autopilot_bridge::test_inbox_precheck(
+            &cfg_dir,
+            &workspace_path,
+            include_global_inbox,
+            global_inbox_dir.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("后台任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn trigger_inbox_autopilot_now(
+    app: AppHandle,
+    workspace_path: String,
+    global_inbox_dir: Option<String>,
+    custom_orca_cli: Option<String>,
+) -> Result<InboxAutopilotStatus, String> {
+    let cfg_dir = app_config_dir_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        autopilot_bridge::trigger_inbox_autopilot_now(
+            &cfg_dir,
+            &workspace_path,
+            global_inbox_dir.as_deref(),
+            custom_orca_cli.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("后台任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn scan_inbox_directories(
+    app: AppHandle,
+    options: InboxScanOptions,
+) -> Result<InboxScanResult, String> {
+    let state_file = app_state_file_path(&app)?;
+    let secret_file = openai_secret_file_path(&app)?;
+    let persona_file = persona_profile_file_path(&app)?;
+    let global_drafts = global_inbox_drafts_file_path(&app)?;
+    inbox_engine::scan_inbox_directories(
+        &state_file,
+        &secret_file,
+        &persona_file,
+        &global_drafts,
+        options,
+    )
+    .await
+}
+
+#[tauri::command]
+fn accept_inbox_draft(
+    app: AppHandle,
+    input: AcceptDraftInput,
+    watcher: State<'_, WorkspaceWatcherManager>,
+) -> Result<AcceptDraftResult, String> {
+    let persona_file = persona_profile_file_path(&app)?;
+    let global_drafts = global_inbox_drafts_file_path(&app)?;
+    inbox_engine::accept_inbox_draft(&persona_file, &global_drafts, input, |p| {
+        watcher.mark_self_write(p);
+    })
+}
+
+#[tauri::command]
+fn reject_inbox_draft(
+    app: AppHandle,
+    storage_workspace_path: Option<String>,
+    draft_id: String,
+    reason: Option<String>,
+) -> Result<bool, String> {
+    let persona_file = persona_profile_file_path(&app)?;
+    let global_drafts = global_inbox_drafts_file_path(&app)?;
+    inbox_engine::reject_inbox_draft(
+        &persona_file,
+        &global_drafts,
+        storage_workspace_path.as_deref(),
+        &draft_id,
+        reason.as_deref(),
+    )
+}
+
+#[tauri::command]
+fn reassign_inbox_draft(
+    app: AppHandle,
+    from_workspace_path: Option<String>,
+    draft_id: String,
+    next_workspace_path: String,
+    next_workspace_name: Option<String>,
+    next_node_id: String,
+    next_node_title: Option<String>,
+) -> Result<InboxDraft, String> {
+    let global_drafts = global_inbox_drafts_file_path(&app)?;
+    inbox_engine::reassign_inbox_draft(
+        &global_drafts,
+        from_workspace_path.as_deref(),
+        &draft_id,
+        &next_workspace_path,
+        next_workspace_name.as_deref(),
+        &next_node_id,
+        next_node_title.as_deref(),
+    )
+}
+
+#[tauri::command]
+fn configure_global_inbox_watcher(
+    app: AppHandle,
+    global_inbox_dir: String,
+    global_watcher: State<'_, GlobalInboxWatcherManager>,
+) -> Result<(), String> {
+    global_watcher.watch(app, &global_inbox_dir)
 }
 
 #[tauri::command]
@@ -589,6 +920,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(WorkspaceWatcherManager::default())
+        .manage(GlobalInboxWatcherManager::default())
         .manage(updater::UpdaterState::default())
         .invoke_handler(tauri::generate_handler![
             get_default_workspace,
@@ -606,6 +938,26 @@ pub fn run() {
             save_openai_api_key,
             clear_openai_api_key,
             send_openai_chat_message,
+            load_persona_profile,
+            save_persona_profile,
+            preview_persona_skill_markdown,
+            export_persona_skill,
+            record_persona_feedback,
+            promote_persona_candidate,
+            dismiss_persona_candidate,
+            list_inbox_drafts,
+            ingest_inbox_files,
+            scan_inbox_directories,
+            accept_inbox_draft,
+            reject_inbox_draft,
+            reassign_inbox_draft,
+            configure_global_inbox_watcher,
+            get_inbox_autopilot_status,
+            upsert_inbox_autopilot,
+            toggle_inbox_autopilot,
+            remove_inbox_autopilot,
+            test_inbox_precheck,
+            trigger_inbox_autopilot_now,
             load_workspace,
             read_artifact,
             save_layout,

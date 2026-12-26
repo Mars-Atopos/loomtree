@@ -13,6 +13,7 @@ export type SettingsTabId =
   | "canvas"
   | "storage"
   | "sync"
+  | "persona"
   | "updates"
   | "api"
   | "plugins";
@@ -35,6 +36,9 @@ export interface CanvasSettings {
 
 export interface StorageSettings {
   defaultProjectsDir: string;
+  globalInboxDir: string;
+  inboxAutoProcess: boolean;
+  inboxEngineMode: "auto" | "openai" | "local_only";
 }
 
 export interface SyncSettings {
@@ -95,6 +99,9 @@ export const DEFAULT_APP_SETTINGS: AppSettingsData = {
   },
   storage: {
     defaultProjectsDir: "",
+    globalInboxDir: "",
+    inboxAutoProcess: true,
+    inboxEngineMode: "auto",
   },
   sync: {
     targetBot: "",

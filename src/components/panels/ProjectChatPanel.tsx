@@ -17,16 +17,24 @@ import {
   KeyRound,
   Loader2,
   MessageSquareText,
+  Pencil,
   RefreshCw,
   Send,
   Settings2,
   Sparkles,
   Square,
   Trash2,
+  UserCheck,
   X,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import {
+  countActivePersonaRules,
+  extractAvoidTerms,
+  usePersonaStore,
+} from "@/store/usePersonaStore";
+import { useInboxStore } from "@/store/useInboxStore";
 import {
   clearOpenAiApiKeyApi,
   hasOpenAiApiKeyApi,
@@ -105,14 +113,29 @@ function extractSyncSummaryTitle(text: string): string {
 }
 
 function stripContextHeader(text: string): string {
-  const m = text.match(/^\[LoomTree 对话[^\]]*\]\n([\s\S]*)$/);
-  if (!m) return text;
+  const withoutTail = text.replace(
+    /\n\n---\n【个人工作口径与表达约束（务必遵守）】[\s\S]*$/,
+    ""
+  );
+  const m = withoutTail.match(/^\[LoomTree 对话[^\]]*\]\n([\s\S]*)$/);
+  if (!m) return withoutTail.trim();
   return m[1]
     .replace(
       /\n\n（如需修改节点、阶段、路线图或待办，请直接编辑该工作区下的文件，LoomTree 会自动实时刷新画布。）\s*$/,
       ""
     )
     .trim();
+}
+
+function findHitAvoidTerms(text: string, terms: string[]): string[] {
+  if (!text || terms.length === 0) return [];
+  const lower = text.toLowerCase();
+  const hits: string[] = [];
+  for (const t of terms) {
+    if (lower.includes(t.toLowerCase())) hits.push(t);
+    if (hits.length >= 4) break;
+  }
+  return hits;
 }
 
 function MessageMarkdown({ content }: { content: string }) {
@@ -183,6 +206,30 @@ export function ProjectChatPanel() {
   const apiCfg = useSettingsStore((s) => s.api);
   const updateSync = useSettingsStore((s) => s.updateSync);
   const updateApi = useSettingsStore((s) => s.updateApi);
+  const openSettings = useSettingsStore((s) => s.openSettings);
+
+  const personaProfile = usePersonaStore((s) => s.profile);
+  const chatDraftPrefill = useInboxStore((s) => s.chatDraftPrefill);
+  const consumeChatDraftPrefill = useInboxStore((s) => s.consumeChatDraftPrefill);
+  const [usePersonaInChat, setUsePersonaInChat] = useState(true);
+  const activePersonaRuleCount = useMemo(
+    () => countActivePersonaRules(personaProfile),
+    [personaProfile]
+  );
+  const avoidTerms = useMemo(
+    () => extractAvoidTerms(personaProfile),
+    [personaProfile]
+  );
+  const personaEffective =
+    personaProfile.enabled && usePersonaInChat && activePersonaRuleCount > 0;
+
+  const handleRequestPlainRewrite = useCallback((hits: string[]) => {
+    const quoted = hits.map((h) => `「${h}」`).join("");
+    setDraft(
+      `请把上面回复里的${quoted}按我的口径改成大白话重写一遍，不要用缩写和套话。`
+    );
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  }, []);
 
   const [mounted, setMounted] = useState(open);
   const [channel, setChannel] = useState<ChatChannelMode>("orca_project");
@@ -296,6 +343,17 @@ export function ProjectChatPanel() {
       dragCleanupRef.current?.();
     };
   }, [stopPolling]);
+
+  // 消费来自收件箱「转交 Orca 提炼」的预填指令（仅填入输入框，不自动发送）
+  useEffect(() => {
+    if (!open || !chatDraftPrefill) return;
+    const text = consumeChatDraftPrefill();
+    if (text) {
+      setChannel("orca_project");
+      setDraft(text);
+      window.requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, [chatDraftPrefill, consumeChatDraftPrefill, open]);
 
   // 加载 OpenAI 本地历史与密钥状态
   useEffect(() => {
@@ -647,6 +705,7 @@ export function ProjectChatPanel() {
           reasoningEffort: apiCfg.reasoningEffort || null,
           messages: nextMsgs.slice(-16),
           includeWorkspaceBrief: true,
+          includePersona: personaEffective,
         });
         const updated: OpenAiChatMessage[] = [
           ...nextMsgs,
@@ -697,6 +756,7 @@ export function ProjectChatPanel() {
         effortOverride:
           channel === "orca_project" ? syncCfg.preferredEffort : undefined,
         startNewSession: shouldStartNew,
+        includePersona: personaEffective,
       });
       setOrcaBound(true);
       setOrcaSessionTitle(res.sessionTitle);
@@ -1412,10 +1472,13 @@ export function ProjectChatPanel() {
                 const displayText = isUser
                   ? stripContextHeader(entry.text)
                   : entry.text;
+                const avoidHits = isUser
+                  ? []
+                  : findHitAvoidTerms(displayText, avoidTerms);
                 return (
                   <div
                     key={idx}
-                    className={`flex ${isUser ? "justify-end" : "justify-start"}`}
+                    className={`flex flex-col gap-1 ${isUser ? "items-end" : "items-start"}`}
                   >
                     <div
                       className="max-w-[92%] overflow-x-hidden break-words rounded-2xl border px-3 py-2 text-[12px] leading-relaxed"
@@ -1439,6 +1502,27 @@ export function ProjectChatPanel() {
                         <MessageMarkdown content={displayText} />
                       )}
                     </div>
+                    {avoidHits.length > 0 && (
+                      <div
+                        className="flex max-w-[92%] flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px]"
+                        style={{
+                          borderColor: "var(--prism-warn-bd)",
+                          backgroundColor: "var(--prism-warn-bg)",
+                          color: "var(--prism-warn-fg)",
+                        }}
+                      >
+                        <span>
+                          命中禁用词：{avoidHits.map((h) => `「${h}」`).join("")}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleRequestPlainRewrite(avoidHits)}
+                          className="cursor-pointer font-semibold underline hover:opacity-85"
+                        >
+                          改说人话
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1511,10 +1595,13 @@ export function ProjectChatPanel() {
           <div className="flex flex-col gap-2.5">
             {openAiMessages.map((msg, idx) => {
               const isUser = msg.role === "user";
+              const avoidHits = isUser
+                ? []
+                : findHitAvoidTerms(msg.content, avoidTerms);
               return (
                 <div
                   key={idx}
-                  className={`flex ${isUser ? "justify-end" : "justify-start"}`}
+                  className={`flex flex-col gap-1 ${isUser ? "items-end" : "items-start"}`}
                 >
                   <div
                     className="max-w-[92%] overflow-x-hidden break-words rounded-2xl border px-3 py-2 text-[12px] leading-relaxed"
@@ -1538,6 +1625,27 @@ export function ProjectChatPanel() {
                       <MessageMarkdown content={msg.content} />
                     )}
                   </div>
+                  {avoidHits.length > 0 && (
+                    <div
+                      className="flex max-w-[92%] flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px]"
+                      style={{
+                        borderColor: "var(--prism-warn-bd)",
+                        backgroundColor: "var(--prism-warn-bg)",
+                        color: "var(--prism-warn-fg)",
+                      }}
+                    >
+                      <span>
+                        命中禁用词：{avoidHits.map((h) => `「${h}」`).join("")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRequestPlainRewrite(avoidHits)}
+                        className="cursor-pointer font-semibold underline hover:opacity-85"
+                      >
+                        改说人话
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1567,6 +1675,64 @@ export function ProjectChatPanel() {
           backgroundColor: "var(--prism-bg-topbar)",
         }}
       >
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1">
+            <button
+              type="button"
+              disabled={!personaProfile.enabled}
+              onClick={() => setUsePersonaInChat((v) => !v)}
+              title={
+                !personaProfile.enabled
+                  ? "全局个人口径已关闭，点击右侧按钮前往开启"
+                  : personaEffective
+                    ? "点击本轮暂不附带个人口径"
+                    : "点击本轮附带个人口径与禁黑话约束"
+              }
+              className="inline-flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-55"
+              style={{
+                borderColor: personaEffective
+                  ? "var(--prism-accent-border)"
+                  : "var(--prism-border-subtle)",
+                backgroundColor: personaEffective
+                  ? "var(--prism-accent-soft)"
+                  : "var(--prism-bg-pill)",
+                color: personaEffective
+                  ? "var(--prism-accent-text)"
+                  : "var(--prism-text-muted)",
+              }}
+            >
+              <UserCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {!personaProfile.enabled
+                  ? "全局口径已关"
+                  : personaEffective
+                    ? `口径已开启（${activePersonaRuleCount} 条）`
+                    : "本轮未带口径"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openSettings("persona")}
+              aria-label="编辑个人口径档案"
+              title="编辑个人口径与禁黑话档案"
+              className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors hover:opacity-90"
+              style={{
+                borderColor: "var(--prism-border-subtle)",
+                backgroundColor: "var(--prism-bg-pill)",
+                color: "var(--prism-text-secondary)",
+              }}
+            >
+              <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
+            </button>
+          </div>
+          <span
+            className="hidden shrink-0 text-[10px] sm:inline"
+            style={{ color: "var(--prism-text-placeholder)" }}
+          >
+            禁词回复自动标出
+          </span>
+        </div>
+
         {channel !== "openai" && pendingCount > 0 && (
           <div
             className="mb-2 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[10.5px]"

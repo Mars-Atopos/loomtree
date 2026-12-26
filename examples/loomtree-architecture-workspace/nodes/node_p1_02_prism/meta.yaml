@@ -7,13 +7,13 @@ upstreamIds:
   - node_p1_01_host
 isMergedGroup: false
 mergedChildIds: []
-distilledSummary: "提取 4 套深浅语义 Token 主题，接入 240Hz 阻尼弹簧曲线、FLIP 滑块与近场棱镜描边。"
+distilledSummary: "提炼四套 Obsidian Prism 光学语义 Token，配合按屏幕刷新率自适应的弹簧过渡，设置页与面板全局跟随主题联动。"
 artifacts:
   - fileName: README.md
     type: markdown
-    description: 架构设计与说明
-    updatedAt: "2026-12-26T02:00:00+08:00"
+    description: 主题系统与动效参数说明
+    updatedAt: "2026-12-26T10:30:00+08:00"
 pinnedFacts: []
-createdAt: "2026-12-26T02:00:00+08:00"
-updatedAt: "2026-12-26T02:00:00+08:00"
-completedAt: "2026-12-26T02:00:00+08:00"
+createdAt: "2026-12-21T09:00:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-25T00:00:00+08:00"

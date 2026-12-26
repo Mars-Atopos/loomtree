@@ -434,12 +434,209 @@ export interface OpenAiChatRequestInput {
   reasoningEffort?: string | null;
   messages: OpenAiChatMessage[];
   includeWorkspaceBrief: boolean;
+  includePersona?: boolean;
 }
 
 export interface OpenAiChatResponse {
   reply: string;
   model: string;
   totalTokens?: number;
+}
+
+export interface LexiconRule {
+  id: string;
+  avoid: string;
+  prefer: string;
+  note: string;
+}
+
+export interface PersonaRuleItem {
+  id: string;
+  text: string;
+  enabled: boolean;
+}
+
+export interface SkillExportConfig {
+  skillName: string;
+  skillsRootDir: string;
+  syncScriptPath: string;
+  syncScriptArgs: string;
+  autoUpdateRegistry: boolean;
+  lastExportedAt?: string;
+  lastExportedPath?: string;
+}
+
+export interface PersonaCandidateRule {
+  id: string;
+  text: string;
+  suggestedKind: "lexicon" | "method" | "report" | string;
+  avoidTerm: string;
+  preferTerm: string;
+  count: number;
+  examples: string[];
+  lastSeenAt: string;
+}
+
+export interface PersonalPersonaProfile {
+  enabled: boolean;
+  displayName: string;
+  roleSummary: string;
+  lexiconRules: LexiconRule[];
+  methodRules: PersonaRuleItem[];
+  reportStyleRules: PersonaRuleItem[];
+  pendingRules: PersonaCandidateRule[];
+  skillExport: SkillExportConfig;
+  updatedAt: string;
+}
+
+export interface PersonaSkillExportResult {
+  skillFilePath: string;
+  registryUpdated: boolean;
+  registryMessage?: string;
+  syncScriptExecuted: boolean;
+  syncScriptOutput?: string;
+  exportedAt: string;
+}
+
+export interface InboxDraft {
+  id: string;
+  sourceScope: "project" | "global" | string;
+  sourceFileName: string;
+  processedFilePath: string;
+  fileKind: "markdown_text" | "docx" | "spreadsheet" | "pdf" | "image" | string;
+  fileSha256: string;
+  needsVision: boolean;
+  targetWorkspacePath?: string;
+  targetWorkspaceName?: string;
+  targetNodeId?: string;
+  targetNodeTitle?: string;
+  confidence: "high" | "medium" | "low" | string;
+  synthesisMode: "ai" | "local_extract" | string;
+  changeSummary: string;
+  proposedSummary: string;
+  proposedPinnedFacts: string[];
+  proposedStatus?: string;
+  proposedDocTitle?: string;
+  proposedDocMarkdown?: string;
+  extractedPreview: string;
+  status: "pending" | "accepted" | "rejected" | string;
+  createdAt: string;
+  resolvedAt?: string;
+  rejectReason?: string;
+}
+
+export interface InboxScanOptions {
+  currentWorkspacePath?: string | null;
+  globalInboxDir?: string | null;
+  engineMode: "auto" | "openai" | "local_only";
+  openaiBaseUrl: string;
+  openaiModel: string;
+  reasoningEffort?: string | null;
+}
+
+export interface InboxScanResult {
+  scannedFiles: number;
+  createdDrafts: InboxDraft[];
+  skippedDuplicates: number;
+  errors: string[];
+}
+
+export interface AcceptDraftInput {
+  draftId: string;
+  storageWorkspacePath?: string | null;
+  targetWorkspacePath: string;
+  targetNodeId: string;
+  finalSummary: string;
+  finalPinnedFacts: string[];
+  finalStatus?: string | null;
+  writeDoc: boolean;
+  docTitle?: string | null;
+  docMarkdown?: string | null;
+  editFeedbackReason?: string | null;
+}
+
+export interface AcceptDraftResult {
+  draftId: string;
+  targetWorkspacePath: string;
+  targetNodeId: string;
+  writtenDocName?: string;
+  personaUpdated: boolean;
+}
+
+export interface InboxFilesDetectedEvent {
+  scope: "project" | "global" | string;
+  inboxDir: string;
+  workspacePath?: string;
+  paths: string[];
+  timestamp: string;
+}
+
+export interface InboxDraftsChangedEvent {
+  workspacePath: string;
+  timestamp: string;
+}
+
+export interface AutopilotRunItem {
+  id: string;
+  runNumber?: number;
+  status: string;
+  trigger: string;
+  scheduledFor?: number;
+  startedAt?: number;
+  summary?: string;
+  error?: string;
+}
+
+export interface ManagedAutopilotView {
+  automationId: string;
+  automationName: string;
+  enabled: boolean;
+  orphanedInOrca: boolean;
+  triggerCron: string;
+  orcaRrule?: string;
+  providerAgent: string;
+  includeGlobalInbox: boolean;
+  watchDirs: string[];
+  scriptPath: string;
+  precheckCommand: string;
+  precheckTimeoutSecs: number;
+  nextRunAt?: number;
+  lastRunAt?: number;
+  lastRunStatus?: string;
+  updatedAt: string;
+}
+
+export interface InboxAutopilotStatus {
+  orcaCliAvailable: boolean;
+  orcaCliPath?: string;
+  orcaRuntimeReady: boolean;
+  diagnostic?: string;
+  workspacePath: string;
+  pendingFiles: string[];
+  managed?: ManagedAutopilotView;
+  recentRuns: AutopilotRunItem[];
+}
+
+export interface UpsertAutopilotInput {
+  workspacePath: string;
+  workspaceName?: string | null;
+  includeGlobalInbox: boolean;
+  globalInboxDir?: string | null;
+  triggerCron: string;
+  providerAgent?: string | null;
+  precheckTimeoutSecs?: number | null;
+  customOrcaCli?: string | null;
+}
+
+export interface PrecheckTestResult {
+  wouldTrigger: boolean;
+  exitCode: number;
+  pendingFiles: string[];
+  watchDirs: string[];
+  durationMs: number;
+  commandPreview: string;
+  stdout: string;
+  stderr: string;
 }
 
 export function normalizeNodeStatus(raw: string): NodeStatus {

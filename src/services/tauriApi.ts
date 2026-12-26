@@ -2,9 +2,17 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
+  AcceptDraftInput,
+  AcceptDraftResult,
   ArtifactContent,
   CreateNodeInput,
   CreateWorkspaceInput,
+  InboxAutopilotStatus,
+  InboxDraft,
+  InboxDraftsChangedEvent,
+  InboxFilesDetectedEvent,
+  InboxScanOptions,
+  InboxScanResult,
   LocalOrcaBotInfo,
   MergeNodesInput,
   MergeNodesResult,
@@ -14,6 +22,9 @@ import type {
   OrcaBotRuntimeUpdateResult,
   OrcaChatHistory,
   OrcaChatSendResult,
+  PersonaSkillExportResult,
+  PersonalPersonaProfile,
+  PrecheckTestResult,
   ReparentNodeInput,
   ReparentNodeResult,
   SavedProjectSummary,
@@ -22,6 +33,7 @@ import type {
   TrashSummary,
   UnmergeNodesInput,
   UpdateNodeInput,
+  UpsertAutopilotInput,
   UpsertPhaseInput,
   WorkflowNodeMeta,
   WorkspaceChangeEvent,
@@ -150,6 +162,7 @@ export async function sendOrcaChatMessageApi(params: {
   modelOverride?: string;
   effortOverride?: string;
   startNewSession?: boolean;
+  includePersona?: boolean;
 }): Promise<OrcaChatSendResult> {
   return invoke<OrcaChatSendResult>("send_orca_chat_message", {
     rootPath: params.rootPath,
@@ -165,6 +178,7 @@ export async function sendOrcaChatMessageApi(params: {
     modelOverride: params.modelOverride?.trim() ? params.modelOverride.trim() : null,
     effortOverride: params.effortOverride?.trim() ? params.effortOverride.trim() : null,
     startNewSession: Boolean(params.startNewSession),
+    includePersona: params.includePersona ?? true,
   });
 }
 
@@ -184,7 +198,325 @@ export async function clearOpenAiApiKeyApi(): Promise<void> {
 export async function sendOpenAiChatMessageApi(
   input: OpenAiChatRequestInput
 ): Promise<OpenAiChatResponse> {
-  return invoke<OpenAiChatResponse>("send_openai_chat_message", { input });
+  return invoke<OpenAiChatResponse>("send_openai_chat_message", {
+    input: {
+      ...input,
+      includePersona: input.includePersona ?? true,
+    },
+  });
+}
+
+const PERSONA_STORAGE_KEY = "loomtree.personaProfile.v1";
+
+function buildBrowserPreviewSkillMarkdown(profile: PersonalPersonaProfile): string {
+  const skillName = (profile.skillExport.skillName || "my-work-style")
+    .trim()
+    .toLowerCase();
+  const title = profile.displayName.trim() || "个人工作口径与风格";
+  const lines = [
+    "---",
+    `name: ${skillName}`,
+    `description: "遵守用户的${title}：包含禁黑话与口径替换表、工作法红线和汇报风格。"`,
+    "---",
+    "",
+    `# ${title}`,
+    "",
+  ];
+  if (profile.roleSummary.trim()) {
+    lines.push("## 角色定位", "", profile.roleSummary.trim(), "");
+  }
+  if (profile.lexiconRules.length > 0) {
+    lines.push("## 禁词与口径替换表", "", "| 避免使用 | 改用表达 | 说明 |", "| --- | --- | --- |");
+    for (const r of profile.lexiconRules) {
+      if (!r.avoid.trim() && !r.prefer.trim()) continue;
+      lines.push(
+        `| ${r.avoid.trim() || "-"} | ${r.prefer.trim() || "-"} | ${r.note.trim() || "-"} |`
+      );
+    }
+    lines.push("");
+  }
+  const methods = profile.methodRules.filter((r) => r.enabled && r.text.trim());
+  if (methods.length > 0) {
+    lines.push("## 工作法与判断红线", "");
+    methods.forEach((r) => lines.push(`- ${r.text.trim()}`));
+    lines.push("");
+  }
+  const reports = profile.reportStyleRules.filter((r) => r.enabled && r.text.trim());
+  if (reports.length > 0) {
+    lines.push("## 汇报与沟通风格", "");
+    reports.forEach((r) => lines.push(`- ${r.text.trim()}`));
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+export async function loadPersonaProfileApi(): Promise<PersonalPersonaProfile | null> {
+  if (!isTauriRuntime()) {
+    try {
+      const raw = window.localStorage.getItem(PERSONA_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as PersonalPersonaProfile) : null;
+    } catch {
+      return null;
+    }
+  }
+  return invoke<PersonalPersonaProfile>("load_persona_profile");
+}
+
+export async function savePersonaProfileApi(
+  profile: PersonalPersonaProfile
+): Promise<PersonalPersonaProfile> {
+  if (!isTauriRuntime()) {
+    const next = { ...profile, updatedAt: new Date().toISOString() };
+    try {
+      window.localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // 忽略受限存储
+    }
+    return next;
+  }
+  return invoke<PersonalPersonaProfile>("save_persona_profile", { profile });
+}
+
+export async function previewPersonaSkillMarkdownApi(
+  profile: PersonalPersonaProfile
+): Promise<string> {
+  if (!isTauriRuntime()) {
+    return buildBrowserPreviewSkillMarkdown(profile);
+  }
+  return invoke<string>("preview_persona_skill_markdown", { profile });
+}
+
+export async function exportPersonaSkillApi(
+  profile: PersonalPersonaProfile
+): Promise<PersonaSkillExportResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("当前为浏览器预览模式，仅桌面版支持写入本地 Skill 文件");
+  }
+  return invoke<PersonaSkillExportResult>("export_persona_skill", { profile });
+}
+
+export async function recordPersonaFeedbackApi(
+  reason: string,
+  contextHint?: string
+): Promise<PersonalPersonaProfile> {
+  if (!isTauriRuntime()) {
+    throw new Error("当前为浏览器预览模式，暂不支持记录反馈");
+  }
+  return invoke<PersonalPersonaProfile>("record_persona_feedback", {
+    reason,
+    contextHint: contextHint ?? null,
+  });
+}
+
+export async function promotePersonaCandidateApi(params: {
+  candidateId: string;
+  targetKind: "lexicon" | "method" | "report";
+  avoidTerm?: string;
+  preferTerm?: string;
+  ruleText?: string;
+}): Promise<PersonalPersonaProfile> {
+  return invoke<PersonalPersonaProfile>("promote_persona_candidate", {
+    candidateId: params.candidateId,
+    targetKind: params.targetKind,
+    avoidTerm: params.avoidTerm ?? null,
+    preferTerm: params.preferTerm ?? null,
+    ruleText: params.ruleText ?? null,
+  });
+}
+
+export async function dismissPersonaCandidateApi(
+  candidateId: string
+): Promise<PersonalPersonaProfile> {
+  return invoke<PersonalPersonaProfile>("dismiss_persona_candidate", {
+    candidateId,
+  });
+}
+
+export async function pickInboxFilesApi(): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  const selected = await open({
+    multiple: true,
+    directory: false,
+    title: "选择要投递到收件箱的资料文件",
+    filters: [
+      {
+        name: "支持的资料文件",
+        extensions: [
+          "md",
+          "txt",
+          "docx",
+          "pdf",
+          "csv",
+          "tsv",
+          "xlsx",
+          "png",
+          "jpg",
+          "jpeg",
+          "webp",
+          "json",
+          "yaml",
+          "yml",
+          "log",
+        ],
+      },
+    ],
+  });
+  if (Array.isArray(selected)) return selected;
+  return [];
+}
+
+export async function listInboxDraftsApi(
+  currentWorkspacePath?: string | null
+): Promise<InboxDraft[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<InboxDraft[]>("list_inbox_drafts", {
+    currentWorkspacePath: currentWorkspacePath ?? null,
+  });
+}
+
+export async function ingestInboxFilesApi(
+  targetInboxDir: string,
+  sourcePaths: string[]
+): Promise<string[]> {
+  return invoke<string[]>("ingest_inbox_files", {
+    targetInboxDir,
+    sourcePaths,
+  });
+}
+
+export async function scanInboxDirectoriesApi(
+  options: InboxScanOptions
+): Promise<InboxScanResult> {
+  return invoke<InboxScanResult>("scan_inbox_directories", { options });
+}
+
+export async function acceptInboxDraftApi(
+  input: AcceptDraftInput
+): Promise<AcceptDraftResult> {
+  return invoke<AcceptDraftResult>("accept_inbox_draft", { input });
+}
+
+export async function rejectInboxDraftApi(params: {
+  storageWorkspacePath?: string | null;
+  draftId: string;
+  reason?: string;
+}): Promise<boolean> {
+  return invoke<boolean>("reject_inbox_draft", {
+    storageWorkspacePath: params.storageWorkspacePath ?? null,
+    draftId: params.draftId,
+    reason: params.reason ?? null,
+  });
+}
+
+export async function reassignInboxDraftApi(params: {
+  fromWorkspacePath?: string | null;
+  draftId: string;
+  nextWorkspacePath: string;
+  nextWorkspaceName?: string | null;
+  nextNodeId: string;
+  nextNodeTitle?: string | null;
+}): Promise<InboxDraft> {
+  return invoke<InboxDraft>("reassign_inbox_draft", {
+    fromWorkspacePath: params.fromWorkspacePath ?? null,
+    draftId: params.draftId,
+    nextWorkspacePath: params.nextWorkspacePath,
+    nextWorkspaceName: params.nextWorkspaceName ?? null,
+    nextNodeId: params.nextNodeId,
+    nextNodeTitle: params.nextNodeTitle ?? null,
+  });
+}
+
+export async function configureGlobalInboxWatcherApi(
+  globalInboxDir: string
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("configure_global_inbox_watcher", { globalInboxDir });
+}
+
+export async function subscribeInboxFilesDetected(
+  handler: (event: InboxFilesDetectedEvent) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<InboxFilesDetectedEvent>("inbox://files-detected", (evt) => {
+    handler(evt.payload);
+  });
+}
+
+export async function subscribeInboxDraftsChanged(
+  handler: (event: InboxDraftsChangedEvent) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<InboxDraftsChangedEvent>("inbox://drafts-changed", (evt) => {
+    handler(evt.payload);
+  });
+}
+
+export async function getInboxAutopilotStatusApi(params: {
+  workspacePath: string;
+  globalInboxDir?: string | null;
+  customOrcaCli?: string | null;
+}): Promise<InboxAutopilotStatus> {
+  return invoke<InboxAutopilotStatus>("get_inbox_autopilot_status", {
+    workspacePath: params.workspacePath,
+    globalInboxDir: params.globalInboxDir ?? null,
+    customOrcaCli: params.customOrcaCli ?? null,
+  });
+}
+
+export async function upsertInboxAutopilotApi(
+  input: UpsertAutopilotInput
+): Promise<InboxAutopilotStatus> {
+  return invoke<InboxAutopilotStatus>("upsert_inbox_autopilot", { input });
+}
+
+export async function toggleInboxAutopilotApi(params: {
+  workspacePath: string;
+  enabled: boolean;
+  globalInboxDir?: string | null;
+  customOrcaCli?: string | null;
+}): Promise<InboxAutopilotStatus> {
+  return invoke<InboxAutopilotStatus>("toggle_inbox_autopilot", {
+    workspacePath: params.workspacePath,
+    enabled: params.enabled,
+    globalInboxDir: params.globalInboxDir ?? null,
+    customOrcaCli: params.customOrcaCli ?? null,
+  });
+}
+
+export async function removeInboxAutopilotApi(params: {
+  workspacePath: string;
+  globalInboxDir?: string | null;
+  customOrcaCli?: string | null;
+}): Promise<InboxAutopilotStatus> {
+  return invoke<InboxAutopilotStatus>("remove_inbox_autopilot", {
+    workspacePath: params.workspacePath,
+    globalInboxDir: params.globalInboxDir ?? null,
+    customOrcaCli: params.customOrcaCli ?? null,
+  });
+}
+
+export async function testInboxPrecheckApi(params: {
+  workspacePath: string;
+  includeGlobalInbox: boolean;
+  globalInboxDir?: string | null;
+}): Promise<PrecheckTestResult> {
+  return invoke<PrecheckTestResult>("test_inbox_precheck", {
+    workspacePath: params.workspacePath,
+    includeGlobalInbox: params.includeGlobalInbox,
+    globalInboxDir: params.globalInboxDir ?? null,
+  });
+}
+
+export async function triggerInboxAutopilotNowApi(params: {
+  workspacePath: string;
+  globalInboxDir?: string | null;
+  customOrcaCli?: string | null;
+}): Promise<InboxAutopilotStatus> {
+  return invoke<InboxAutopilotStatus>("trigger_inbox_autopilot_now", {
+    workspacePath: params.workspacePath,
+    globalInboxDir: params.globalInboxDir ?? null,
+    customOrcaCli: params.customOrcaCli ?? null,
+  });
 }
 
 export async function pickWorkspaceDirectory(): Promise<string | null> {

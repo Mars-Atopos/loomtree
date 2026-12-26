@@ -1,0 +1,18 @@
+id: node_p2_01a_edge_tooltip
+title: "画布连线悬停浮标与上下游高亮"
+status: DONE
+parentId: node_p2_01_persona_2a
+phaseId: phase_2
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "鼠标移到黄线或红线等连线上时弹出跟手浮标显示状态与起止节点，并同步高亮对应边。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 连线悬停浮标设计说明
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T08:10:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-26T09:30:00+08:00"

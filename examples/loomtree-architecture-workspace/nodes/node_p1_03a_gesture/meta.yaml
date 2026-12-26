@@ -1,18 +1,18 @@
 id: node_p1_03a_gesture
-title: "触控板与鼠标双轨手势及两段式预览舞台"
+title: "触控板手势、文件全局放大预览与右侧可调面板"
 status: DONE
 parentId: node_p1_03_canvas
 phaseId: phase_1
 upstreamIds: []
 isMergedGroup: false
 mergedChildIds: []
-distilledSummary: "支持触控板左击放大/双指缩小与文档单击缩略、双击向画布中央扩散放大。"
+distilledSummary: "完善触控板手势（单击/双击/双指缩放与按住拖拽），支持 Markdown/CSV 单击缩略与双击放大预览，以及右侧三大模块滑动分栏与折叠。"
 artifacts:
   - fileName: README.md
     type: markdown
-    description: 架构设计与说明
-    updatedAt: "2026-12-26T02:00:00+08:00"
+    description: 触控板手势与侧栏交互说明
+    updatedAt: "2026-12-26T10:30:00+08:00"
 pinnedFacts: []
-createdAt: "2026-12-26T02:00:00+08:00"
-updatedAt: "2026-12-26T02:00:00+08:00"
-completedAt: "2026-12-26T02:00:00+08:00"
+createdAt: "2026-12-23T09:00:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-25T11:30:00+08:00"

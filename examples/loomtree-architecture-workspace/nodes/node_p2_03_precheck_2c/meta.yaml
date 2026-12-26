@@ -1,0 +1,19 @@
+id: node_p2_03_precheck_2c
+title: "切片 2C：Orca --precheck 后台无人值守收件托管（已部署）"
+status: DONE
+parentId: null
+phaseId: phase_2
+upstreamIds:
+  - node_p2_02_inbox_2b
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "已编入本机正式版：设置页一键注册/更新/暂停/恢复/移除/查看运行历史，内置纯 ASCII 预检脚本与零 Token 本地试测按钮，无新文件 exit 1 秒退。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 切片 2C 交付范围与实现说明
+    updatedAt: "2026-12-26T10:50:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T10:00:00+08:00"
+updatedAt: "2026-12-26T10:50:00+08:00"
+completedAt: "2026-12-26T10:50:00+08:00"

@@ -15,6 +15,7 @@ import {
   Pin,
   PlayCircle,
   Plus,
+  Sparkles,
   Unlink2,
 } from "lucide-react";
 import { NODE_STATUS_META, type NodeStatus, type WorkflowNodeMeta } from "@/types/schema";
@@ -41,12 +42,15 @@ export interface WorkflowNodeData extends Record<string, unknown> {
   popOrigin?: { dx: number; dy: number; index: number; total: number };
   exiting?: boolean;
   dropHintKind?: "move" | "merge" | "merge_cross" | null;
+  pendingDraftCount?: number;
+  recentlyAdopted?: boolean;
   editable?: boolean;
   autoFocusRename?: boolean;
   hostId?: string;
   onToggleSteps?: (hostId: string, additive?: boolean) => void;
   onToggleNestedSteps?: (stepId: string) => void;
   onOpenDetails?: (nodeId: string) => void;
+  onOpenDraftReview?: (nodeId: string) => void;
   onUnmergeSingle?: (hostId: string, childId: string) => void;
   onRenameTitle?: (nodeId: string, nextTitle: string) => Promise<boolean> | void;
   onConsumeAutoRename?: () => void;
@@ -90,12 +94,15 @@ function CustomNodeComponent({ data, selected }: NodeProps<WorkflowFlowNode>) {
     popOrigin,
     exiting = false,
     dropHintKind = null,
+    pendingDraftCount = 0,
+    recentlyAdopted = false,
     editable = false,
     autoFocusRename = false,
     hostId,
     onToggleSteps,
     onToggleNestedSteps,
     onOpenDetails,
+    onOpenDraftReview,
     onUnmergeSingle,
     onRenameTitle,
     onConsumeAutoRename,
@@ -227,6 +234,7 @@ function CustomNodeComponent({ data, selected }: NodeProps<WorkflowFlowNode>) {
         isStep && nestedStepCount > 0 ? "loom-node-stack-hint" : "",
         isFalsified ? "border-dashed opacity-72 hover:opacity-95" : "",
         isBlocked ? "node-blocked-pulse" : "",
+        recentlyAdopted ? "loom-node-adopted-flash" : "",
         dimmed ? "opacity-25" : "",
         exiting ? "pointer-events-none" : "",
       ].join(" ")}
@@ -327,6 +335,26 @@ function CustomNodeComponent({ data, selected }: NodeProps<WorkflowFlowNode>) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {pendingDraftCount > 0 && (
+              <button
+                type="button"
+                title={`有 ${pendingDraftCount} 份待审合稿，点击打开审稿`}
+                aria-label={`查看待审合稿（${pendingDraftCount} 份）`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  (onOpenDraftReview ?? onOpenDetails)?.(meta.id);
+                }}
+                className="nodrag nopan loom-draft-badge-pulse inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-full border px-1.5 text-[9.5px] font-semibold"
+                style={{
+                  borderColor: "var(--prism-accent-border)",
+                  backgroundColor: "var(--prism-accent-soft)",
+                  color: "var(--prism-accent-text)",
+                }}
+              >
+                <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                <span>{pendingDraftCount} 份合稿</span>
+              </button>
+            )}
             {editable && isStep && isMergedChild && hostId && onUnmergeSingle ? (
               <button
                 type="button"

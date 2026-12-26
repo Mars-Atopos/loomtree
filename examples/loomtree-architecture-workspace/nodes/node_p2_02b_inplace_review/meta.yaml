@@ -1,0 +1,18 @@
+id: node_p2_02b_inplace_review
+title: "原位合稿审稿卡、节点呼吸角标与 380ms 采纳扫光动效"
+status: DONE
+parentId: node_p2_02_inbox_2b
+phaseId: phase_2
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "支持 OpenAI 兼容原位合稿与本地关键词匹配兜底；顶栏收件箱面板与对话互斥，节点显示待审呼吸角标并在采纳后触发 380ms 扫光高光。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 原位合稿与审稿交互说明
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T09:40:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-26T10:16:00+08:00"

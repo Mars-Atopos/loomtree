@@ -1,12 +1,22 @@
-import { useEffect } from "react";
-import { AlertTriangle, CheckCircle2, FolderOpen, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, FolderOpen, Upload, X } from "lucide-react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { usePersonaStore } from "@/store/usePersonaStore";
+import { useInboxStore } from "@/store/useInboxStore";
 import { useUpdaterStore } from "@/store/useUpdaterStore";
+import {
+  configureGlobalInboxWatcherApi,
+  isTauriRuntime,
+  subscribeInboxDraftsChanged,
+  subscribeInboxFilesDetected,
+} from "@/services/tauriApi";
 import { TopBar } from "@/components/layout/TopBar";
 import { RightProjectSidebar } from "@/components/layout/RightProjectSidebar";
 import { LeftNodeDrawer } from "@/components/layout/LeftNodeDrawer";
 import { ProjectChatPanel } from "@/components/panels/ProjectChatPanel";
+import { InboxPanel } from "@/components/panels/InboxPanel";
 import { WorkflowCanvas } from "@/components/canvas/WorkflowCanvas";
 import { NodeEditorModal } from "@/components/modals/NodeEditorModal";
 import { NodeMergeModal } from "@/components/modals/NodeMergeModal";
@@ -17,8 +27,12 @@ import { UpdatePromptModal } from "@/components/modals/UpdatePromptModal";
 
 export function App() {
   const bootstrap = useWorkspaceStore((s) => s.bootstrap);
+  const workspacePath = useWorkspaceStore((s) => s.workspacePath);
   const snapshot = useWorkspaceStore((s) => s.snapshot);
   const isTauri = useWorkspaceStore((s) => s.isTauri);
+  const globalInboxDir = useSettingsStore((s) => s.storage.globalInboxDir);
+  const [dragHovering, setDragHovering] = useState(false);
+  const [inboxToast, setInboxToast] = useState<string | null>(null);
   const error = useWorkspaceStore((s) => s.error);
   const dismissError = useWorkspaceStore((s) => s.dismissError);
   const lastSyncToast = useWorkspaceStore((s) => s.lastSyncToast);
@@ -33,7 +47,10 @@ export function App() {
     let timer: number | undefined;
     let cancelled = false;
     void (async () => {
-      await useSettingsStore.getState().hydrateFromDisk();
+      await Promise.all([
+        useSettingsStore.getState().hydrateFromDisk(),
+        usePersonaStore.getState().hydrateFromDisk(),
+      ]);
       if (cancelled) return;
       await useUpdaterStore.getState().loadMeta();
       if (cancelled) return;
@@ -97,6 +114,101 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  // 切换工作区时刷新收件箱草稿列表
+  useEffect(() => {
+    void useInboxStore.getState().refreshDrafts(workspacePath);
+  }, [workspacePath]);
+
+  // 同步全局收件箱监听目录
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void configureGlobalInboxWatcherApi(globalInboxDir.trim()).catch(() => {});
+  }, [globalInboxDir]);
+
+  // 监听项目/全局收件箱新文件与草稿变更
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let autoTimer: number | undefined;
+    const unsubs: Array<() => void> = [];
+
+    void subscribeInboxFilesDetected(() => {
+      if (disposed) return;
+      if (!useSettingsStore.getState().storage.inboxAutoProcess) return;
+      if (autoTimer !== undefined) window.clearTimeout(autoTimer);
+      autoTimer = window.setTimeout(() => {
+        const ws = useWorkspaceStore.getState().workspacePath;
+        void useInboxStore.getState().scanNow(ws).then((msg) => {
+          if (msg && msg.includes("待审合稿")) {
+            setInboxToast(msg);
+          }
+        });
+      }, 650);
+    }).then((u) => {
+      if (disposed) u();
+      else unsubs.push(u);
+    });
+
+    void subscribeInboxDraftsChanged(() => {
+      if (disposed) return;
+      void useInboxStore
+        .getState()
+        .refreshDrafts(useWorkspaceStore.getState().workspacePath);
+    }).then((u) => {
+      if (disposed) u();
+      else unsubs.push(u);
+    });
+
+    return () => {
+      disposed = true;
+      if (autoTimer !== undefined) window.clearTimeout(autoTimer);
+      unsubs.forEach((fn) => fn());
+    };
+  }, []);
+
+  // Tauri v2 窗口级文件拖拽投递到收件箱
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (disposed) return;
+        const p = event.payload;
+        if (p.type === "over" || p.type === "enter") {
+          setDragHovering(true);
+        } else if (p.type === "leave") {
+          setDragHovering(false);
+        } else if (p.type === "drop") {
+          setDragHovering(false);
+          if (p.paths && p.paths.length > 0) {
+            const ws = useWorkspaceStore.getState().workspacePath;
+            void useInboxStore
+              .getState()
+              .ingestAndScan(ws, p.paths)
+              .then((msg) => {
+                if (msg) setInboxToast(msg);
+              });
+          }
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!inboxToast) return;
+    const t = window.setTimeout(() => setInboxToast(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [inboxToast]);
+
   // 同步结果 Toast 3.5 秒自动关闭
   useEffect(() => {
     if (!lastSyncToast) return;
@@ -155,6 +267,7 @@ export function App() {
             <WorkflowCanvas />
             <LeftNodeDrawer />
             <ProjectChatPanel />
+            <InboxPanel />
           </section>
           <RightProjectSidebar />
         </main>
@@ -233,6 +346,67 @@ export function App() {
             </div>
           )}
         </main>
+      )}
+
+      {/* 全窗口文件拖拽投递遮罩 */}
+      {dragHovering && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-8"
+          style={{
+            backgroundColor: "var(--prism-scrim)",
+            backdropFilter: "blur(6px)",
+          }}
+        >
+          <div
+            className="flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-10 py-8 text-center"
+            style={{
+              borderColor: "var(--prism-accent)",
+              backgroundColor: "var(--prism-bg-popover)",
+              color: "var(--prism-text-primary)",
+              boxShadow: "var(--prism-shadow-popover)",
+            }}
+          >
+            <Upload
+              className="h-8 w-8"
+              style={{ color: "var(--prism-accent)" }}
+              aria-hidden="true"
+            />
+            <div className="text-sm font-semibold">
+              松手投递到收件箱并自动预处理
+            </div>
+            <div
+              className="text-xs"
+              style={{ color: "var(--prism-text-muted)" }}
+            >
+              支持 Markdown / txt / docx / pdf / csv / xlsx / 图片；原文件自动归入 .processed/ 留底
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 收件箱处理结果轻量提示 */}
+      {inboxToast && (
+        <div
+          role="status"
+          className="prism-glass-popover fixed bottom-16 right-4 z-50 flex max-w-[380px] items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs"
+          style={{
+            borderColor: "var(--prism-accent-border)",
+            color: "var(--prism-accent-text)",
+          }}
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 leading-snug">{inboxToast}</span>
+          <button
+            type="button"
+            onClick={() => setInboxToast(null)}
+            aria-label="关闭收件箱提示"
+            className="cursor-pointer rounded p-0.5 hover:opacity-80"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
       )}
 
       {/* 同步结果轻量提示浮层 */}

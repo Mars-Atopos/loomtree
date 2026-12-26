@@ -1,0 +1,17 @@
+id: node_p3_01_node_dispatch
+title: "节点级数字分身派活与自动产稿"
+status: PLANNING
+parentId: null
+phaseId: phase_3
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "远景规划：直接从画布节点一键把任务派给数字分身或指定 Agent，自动产出初稿文档或分析脚本并回填节点审阅。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 三期节点派活构想
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-26T10:20:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"

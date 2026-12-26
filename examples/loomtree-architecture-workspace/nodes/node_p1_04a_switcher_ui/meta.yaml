@@ -1,0 +1,18 @@
+id: node_p1_04a_switcher_ui
+title: "Logo 多项目弹窗、卡片加号悬浮操作与涟漪裁切修复"
+status: DONE
+parentId: node_p1_04_phases_multi
+phaseId: phase_1
+upstreamIds: []
+isMergedGroup: false
+mergedChildIds: []
+distilledSummary: "左上角 Logo 统一承载多项目切换、导入与新建空白项目（移出仅解绑不删盘）；修复点击涟漪重入锁死 overflow:hidden 裁切加号按钮的缺陷。"
+artifacts:
+  - fileName: README.md
+    type: markdown
+    description: 多项目交互与加号裁切修复记录
+    updatedAt: "2026-12-26T10:30:00+08:00"
+pinnedFacts: []
+createdAt: "2026-12-25T18:00:00+08:00"
+updatedAt: "2026-12-26T10:30:00+08:00"
+completedAt: "2026-12-25T23:30:00+08:00"

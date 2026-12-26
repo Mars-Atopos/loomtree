@@ -2763,7 +2763,7 @@ pub fn resolve_orca_cli_path(custom_path: Option<&str>) -> Option<PathBuf> {
     Some(PathBuf::from("orca"))
 }
 
-fn run_orca_cli(cli_path: &Path, args: &[&str]) -> Result<std::process::Output, IoError> {
+pub(crate) fn run_orca_cli(cli_path: &Path, args: &[&str]) -> Result<std::process::Output, IoError> {
     let mut cmd = std::process::Command::new(cli_path);
     cmd.args(args);
     #[cfg(windows)]
@@ -3167,7 +3167,7 @@ fn send_to_existing_session(
     Ok(stdout_str)
 }
 
-fn ensure_project_worktree(cli_path: &Path, target_dir: &str) -> Result<(String, String), IoError> {
+pub(crate) fn ensure_project_worktree(cli_path: &Path, target_dir: &str) -> Result<(String, String), IoError> {
     let path_selector = format!("path:{target_dir}");
     if let Ok(out) = run_orca_cli(cli_path, &["worktree", "show", "--worktree", &path_selector, "--json"]) {
         if out.status.success() {
@@ -3321,7 +3321,7 @@ fn launch_and_name_dedicated_chat(
     Ok((sid, stdout_str))
 }
 
-fn resolve_default_agent_id(cli_path: &Path) -> String {
+pub(crate) fn resolve_default_agent_id(cli_path: &Path) -> String {
     if let Ok(out) = run_orca_cli(cli_path, &["agent", "installed", "--json"]) {
         if out.status.success() {
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -3943,6 +3943,7 @@ pub fn send_orca_chat_message(
     model_override: Option<&str>,
     effort_override: Option<&str>,
     start_new_session: bool,
+    persona_prompt: Option<&str>,
 ) -> Result<OrcaChatSendResult, IoError> {
     let trimmed_msg = user_message.trim();
     if trimmed_msg.is_empty() {
@@ -4006,6 +4007,9 @@ pub fn send_orca_chat_message(
             "\n\n---\n顺带附带 {attached_change_count} 条我刚在本地画布做的未同步变更：\n{diff_section}（最新项目摘要：`{}`）",
             brief_path.display()
         ));
+    }
+    if let Some(persona) = persona_prompt.map(str::trim).filter(|s| !s.is_empty()) {
+        full_message.push_str(&format!("\n\n---\n{persona}"));
     }
     if full_message.chars().count() > 12000 {
         full_message = format!(
